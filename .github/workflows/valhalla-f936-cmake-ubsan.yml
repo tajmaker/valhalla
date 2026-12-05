@@ -1,0 +1,49 @@
+name: Valhalla f936 CMake ELF wrapper validation
+on:
+  push:
+    branches:
+      - experiment/valhalla-f936-cmake-ubsan
+    paths:
+      - .github/workflows/valhalla-f936-cmake-ubsan.yml
+permissions:
+  contents: read
+jobs:
+  mem-map-close:
+    if: github.repository == 'tajmaker/valhalla'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      EXPECTED_SHA: f936f3eb4272220800718fda64122c6a084bd931
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: f936f3eb4272220800718fda64122c6a084bd931
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify exact revision
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Install official Linux build dependencies
+        run: |
+          ./scripts/install-linux-deps.sh --no-prime-server
+          sudo apt-get install -y --no-install-recommends ninja-build clang
+      - name: Build the actual CMake target with Clang and UBSan
+        run: |
+          clang++ --version
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            '-DCMAKE_C_FLAGS_DEBUG=-O0 -g1 -fsanitize=undefined -fno-sanitize-recover=all' \
+            '-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g1 -fsanitize=undefined -fno-sanitize-recover=all' \
+            -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=undefined \
+            -DENABLE_TESTS=ON -DENABLE_SERVICES=OFF -DENABLE_HTTP=OFF \
+            -DENABLE_TOOLS=OFF -DENABLE_DATA_TOOLS=OFF -DENABLE_GEOTIFF=OFF \
+            -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_NODE_BINDINGS=OFF \
+            -DENABLE_SINGLE_FILES_WERROR=OFF
+          cmake --build build --target mem_map_close --parallel 2
+      - name: Run the linked close failure test
+        run: |
+          build/test/mem_map_close --gtest_filter='MemMap.CloseFailure' | tee "$RUNNER_TEMP/mem-map-close.log"
+          grep -Eq '\[ *PASSED *\] 1 test' "$RUNNER_TEMP/mem-map-close.log"
