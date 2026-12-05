@@ -190,11 +190,16 @@ public:
       auto cl = _close(fd);
 #else
       auto cl = close(fd);
-      posix_madvise(ptr, new_count * sizeof(T), advice);
 #endif
       if (cl == -1) {
-        throw std::runtime_error(new_file_name + "(close): " + strerror(errno));
+        const int error = errno;
+        munmap(ptr, new_count * sizeof(T));
+        ptr = nullptr;
+        throw std::runtime_error(new_file_name + "(close): " + strerror(error));
       }
+#ifndef _WIN32
+      posix_madvise(ptr, new_count * sizeof(T), advice);
+#endif
       count = new_count;
       file_name = new_file_name;
     }

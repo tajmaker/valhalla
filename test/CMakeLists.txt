@@ -111,6 +111,11 @@ if(ENABLE_SERVICES)
   list(APPEND tests loki_service skadi_service)
 endif()
 
+# Fault injection uses the ELF linker wrappers on Linux.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  list(APPEND tests mem_map_close)
+endif()
+
 ## Add executable targets
 foreach(test ${tests})
   add_executable(${test} EXCLUDE_FROM_ALL ${test}.cc )
@@ -122,6 +127,9 @@ foreach(test ${tests})
   set_target_properties(${test} PROPERTIES FOLDER "Tests")
   create_source_groups("Source Files" ${test}.cc)
   target_link_libraries(${test} valhalla_test)
+  if(test STREQUAL "mem_map_close")
+    target_link_options(${test} PRIVATE -Wl,--wrap=close -Wl,--wrap=munmap)
+  endif()
   if (LUAJIT_FOUND AND APPLE AND CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "x86_64")
     # Using LuaJIT on macOS on Intel processors requires a couple of extra linker flags
     # Any tool that needs interact with Lua will need these flags on macOS
