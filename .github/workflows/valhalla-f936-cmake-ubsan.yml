@@ -39,7 +39,7 @@ jobs:
             '-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g1 -fsanitize=undefined -fno-sanitize-recover=all' \
             -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=undefined \
             -DENABLE_TESTS=ON -DENABLE_SERVICES=OFF -DENABLE_HTTP=OFF \
-            -DENABLE_TOOLS=OFF -DENABLE_DATA_TOOLS=OFF -DENABLE_GEOTIFF=OFF \
+            -DENABLE_TOOLS=OFF -DENABLE_DATA_TOOLS=ON -DENABLE_GEOTIFF=OFF \
             -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_NODE_BINDINGS=OFF \
             -DENABLE_SINGLE_FILES_WERROR=OFF
           cmake --build build --target mem_map_close --parallel 2
