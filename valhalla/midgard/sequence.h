@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -288,12 +289,18 @@ public:
   }
 
   ~sequence() {
-    // finish writing whatever it was to file
-    flush();
+    // No mapping is needed at destruction. Report a final write failure without
+    // throwing during unwinding or retrying a previously failed append.
+    if (!write_buffer.empty() && *file && !append_buffer()) {
+      std::fprintf(stderr, "sequence: %s: write failed\n", file_name.c_str());
+    }
   }
 
   // add an element to the sequence
   void push_back(const T& obj) {
+    if (!*file) {
+      throw std::runtime_error("sequence: " + file_name + ": write failed");
+    }
     write_buffer.push_back(obj);
     // push it to the file
     if (write_buffer.size() == write_buffer.capacity()) {
@@ -491,12 +498,12 @@ public:
   // force writing whatever we have in the write_buffer to file
   void flush() {
     if (write_buffer.size()) {
-      file->seekg(0, file->end);
-      file->write(static_cast<const char*>(static_cast<const void*>(write_buffer.data())),
-                  write_buffer.size() * sizeof(T));
-      file->flush();
-      memmap.map(file_name, memmap.size() + write_buffer.size());
+      if (!append_buffer()) {
+        throw std::runtime_error("sequence: " + file_name + ": write failed");
+      }
+      const auto count = memmap.size() + write_buffer.size();
       write_buffer.clear();
+      memmap.map(file_name, count);
     }
   }
 
@@ -655,6 +662,13 @@ public:
   // invalid end iterator
   iterator end() {
     return iterator(this, memmap.size() + write_buffer.size());
+  }
+
+private:
+  bool append_buffer() {
+    file->seekp(0, std::ios_base::end);
+    file->write(reinterpret_cast<const char*>(write_buffer.data()), write_buffer.size() * sizeof(T));
+    return static_cast<bool>(file->flush());
   }
 
 protected:

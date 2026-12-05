@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -59,6 +60,75 @@ TEST(Sequence, ReadWrite) {
   auto file_name = write_nodes(count);
   sort_nodes(file_name);
   read_nodes(file_name, count);
+}
+
+// Redirect the stream through the same seek/write/flush path as a regular file.
+class FailingBuffer : public std::stringbuf {
+public:
+  explicit FailingBuffer(bool short_write) : short_write_(short_write) {
+  }
+
+protected:
+  std::streamsize xsputn(const char* data, std::streamsize count) override {
+    return std::stringbuf::xsputn(data, short_write_ ? count - 1 : count);
+  }
+  int sync() override {
+    return short_write_ ? 0 : -1;
+  }
+
+private:
+  bool short_write_;
+};
+
+struct TestSequence : sequence<uint32_t> {
+  using sequence<uint32_t>::sequence;
+
+  void redirect(std::streambuf* buffer) {
+    static_cast<std::ios&>(*file).rdbuf(buffer);
+  }
+
+  size_t mapped_size() const {
+    return memmap.size();
+  }
+};
+
+TEST(Sequence, WriteFailure) {
+  const std::string path = "sequence-write-failure.bin";
+  for (bool short_write : {false, true}) {
+    FailingBuffer buffer(short_write);
+    TestSequence rows(path, true, 4);
+    rows.push_back(11);
+    rows.flush();
+    rows.redirect(&buffer);
+    rows.push_back(22);
+    try {
+      rows.flush();
+      FAIL() << "flush accepted a failed write";
+    } catch (const std::runtime_error& e) {
+      EXPECT_NE(std::string(e.what()).find(path), std::string::npos);
+    }
+    ASSERT_EQ(rows.mapped_size(), 1);
+    EXPECT_EQ(*rows[0], 11);
+    EXPECT_EQ(*rows[1], 22);
+    EXPECT_THROW(rows.flush(), std::runtime_error);
+    EXPECT_THROW(rows.push_back(33), std::runtime_error);
+    EXPECT_EQ(rows.size(), 2);
+  }
+  std::filesystem::remove(path);
+}
+
+TEST(Sequence, FinalWriteDuringUnwind) {
+  const std::string path = "sequence-unwind.bin";
+  FailingBuffer buffer(false);
+  auto unwind = [&]() {
+    TestSequence rows(path, true, 4);
+    rows.redirect(&buffer);
+    rows.push_back(1);
+    throw std::logic_error("original exception");
+  };
+  EXPECT_THROW(unwind(), std::logic_error);
+  EXPECT_EQ(buffer.str().size(), sizeof(uint32_t));
+  std::filesystem::remove(path);
 }
 
 // deterministic bit mix so every element's payload is derivable from its insertion index
