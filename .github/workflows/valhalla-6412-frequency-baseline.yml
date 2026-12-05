@@ -1,0 +1,58 @@
+name: Valhalla 6412 ownership baseline
+on:
+  push:
+    branches:
+      - experiment/valhalla-6412-frequency-baseline-ci
+    paths:
+      - .github/workflows/valhalla-6412-frequency-baseline.yml
+permissions:
+  contents: read
+jobs:
+  baseline:
+    if: github.repository == 'tajmaker/valhalla'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    env:
+      EXPECTED_SHA: abbd278e78696df3ddb40388db770369ba7d7d19
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: abbd278e78696df3ddb40388db770369ba7d7d19
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify baseline revision
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Install official Linux build dependencies
+        run: |
+          ./scripts/install-linux-deps.sh --no-prime-server
+          sudo apt-get install -y --no-install-recommends ninja-build
+      - name: Build the synthetic GTFS test with LeakSanitizer
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            '-DCMAKE_C_FLAGS_DEBUG=-O0 -g1 -fsanitize=leak -fno-omit-frame-pointer' \
+            '-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g1 -fsanitize=leak -fno-omit-frame-pointer' \
+            -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=leak \
+            -DENABLE_TESTS=ON -DENABLE_SERVICES=OFF -DENABLE_HTTP=OFF \
+            -DENABLE_TOOLS=OFF -DENABLE_DATA_TOOLS=ON -DENABLE_GEOTIFF=OFF \
+            -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_NODE_BINDINGS=OFF \
+            -DENABLE_SINGLE_FILES_WERROR=OFF
+          cmake --build build --target gurka_gtfs --parallel 2
+      - name: Check the known frequency fixture for leaked departures
+        shell: bash
+        run: |
+          test -x build/test/gurka/gurka_gtfs
+          set +e
+          LSAN_OPTIONS=exitcode=66 LOCPATH="$PWD/locales" \
+            build/test/gurka/gurka_gtfs \
+            --gtest_filter='GtfsExample.WriteGtfs:GtfsExample.MakeProto:GtfsExample.MakeTile:GtfsExample.FrequencyDepartureBeforeEndTime' \
+            2>&1 | tee "$RUNNER_TEMP/gtfs-lsan.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          grep -Eq '\[ *PASSED *\] 4 tests' "$RUNNER_TEMP/gtfs-lsan.log"
+          test "$status" -eq 66
+          grep -F 'LeakSanitizer: detected memory leaks' "$RUNNER_TEMP/gtfs-lsan.log"
+          grep -F 'GraphTile::GetNextDeparture' "$RUNNER_TEMP/gtfs-lsan.log"
+          echo 'Confirmed baseline RED: focused frequency test passed functionally, but the allocation was not reclaimed.'
