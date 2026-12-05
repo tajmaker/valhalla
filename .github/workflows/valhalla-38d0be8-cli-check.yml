@@ -1,0 +1,57 @@
+name: Valhalla CLI integration (38d0be8)
+on:
+  push:
+    branches:
+      - experiment/valhalla-38d0be8-cli-ci
+permissions:
+  contents: read
+jobs:
+  cli-integration:
+    if: github.repository == 'tajmaker/valhalla'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      EXPECTED_SHA: 38d0be8f316dd650f24e28e753a2ea36e5dbda86
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 38d0be8f316dd650f24e28e753a2ea36e5dbda86
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify source revision
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Install official Linux build dependencies
+        run: |
+          ./scripts/install-linux-deps.sh --no-prime-server
+          sudo apt-get install -y --no-install-recommends ninja-build
+      - name: Build the real tile builder
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug '-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g0' \
+            -DENABLE_TESTS=OFF -DENABLE_SERVICES=OFF -DENABLE_HTTP=OFF \
+            -DENABLE_TOOLS=OFF -DENABLE_DATA_TOOLS=ON -DENABLE_GEOTIFF=OFF \
+            -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_NODE_BINDINGS=OFF \
+            -DENABLE_SINGLE_FILES_WERROR=OFF
+          cmake --build build --target valhalla_build_tiles --parallel 2
+      - name: Build tiles from a synthetic road network
+        run: |
+          dir="$(mktemp -d "$RUNNER_TEMP/valhalla-cli.XXXXXX")"
+          cat > "$dir/network.osm" <<'OSM'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <osm version="0.6" generator="valhalla-integration">
+            <node id="1" lat="51.9920" lon="5.1000" version="1"/>
+            <node id="2" lat="51.9920" lon="5.1010" version="1"/>
+            <node id="3" lat="51.9920" lon="5.1020" version="1"/>
+            <node id="4" lat="51.9910" lon="5.1010" version="1"/>
+            <node id="5" lat="51.9930" lon="5.1010" version="1"/>
+            <way id="100" version="1"><nd ref="1"/><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/></way>
+            <way id="101" version="1"><nd ref="4"/><nd ref="2"/><nd ref="5"/><tag k="highway" v="residential"/></way>
+          </osm>
+          OSM
+          osmium cat "$dir/network.osm" -o "$dir/network.osm.pbf"
+          python3 scripts/valhalla_build_config --mjolnir-tile-dir "$dir/tiles" > "$dir/valhalla.json"
+          set -o pipefail
+          build/valhalla_build_tiles -c "$dir/valhalla.json" "$dir/network.osm.pbf" 2>&1 | tee "$dir/build.log"
+          grep -q 'Finished with .* graph edges' "$dir/build.log"
+          grep -q 'Done HierarchyBuilder' "$dir/build.log"
+          test -n "$(find "$dir/tiles" -name '*.gph' -print -quit)"
