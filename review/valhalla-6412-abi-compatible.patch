@@ -1,0 +1,293 @@
+From 3100aada43e85830fd8e87652ca48bb628e37203 Mon Sep 17 00:00:00 2001
+From: AI-assisted local candidate <local-candidate@invalid.example>
+Date: Sat, 5 Dec 2026 16:12:53 +0000
+Subject: [PATCH] Use owned values for internal next transit departure lookups
+
+Retain the original public raw-pointer API and ownership contract. AI-assisted experimental candidate; human review and sanitizer validation required.
+---
+ src/baldr/graphtile.cc         | 43 ++++++++++++++++++++++++++++++----
+ src/mjolnir/validatetransit.cc |  4 ++--
+ src/thor/dijkstras.cc          | 10 ++++----
+ src/thor/multimodal_transit.cc | 10 ++++----
+ test/gurka/test_gtfs.cc        | 23 +++++++++++++++---
+ valhalla/baldr/graphtile.h     | 39 ++++++++++++++++++++++++++++--
+ 6 files changed, 107 insertions(+), 22 deletions(-)
+
+diff --git a/src/baldr/graphtile.cc b/src/baldr/graphtile.cc
+index a33778d..46f9dfe 100644
+--- a/src/baldr/graphtile.cc
++++ b/src/baldr/graphtile.cc
+@@ -929,6 +929,39 @@ const TransitDeparture* GraphTile::GetNextDeparture(const uint32_t lineid,
+                                                     bool date_before_tile,
+                                                     bool wheelchair,
+                                                     bool bicycle) const {
++  std::optional<TransitDeparture> frequency_departure;
++  const auto* departure =
++      FindNextDepartureImpl(lineid, current_time, day, dow, date_before_tile, wheelchair, bicycle,
++                            frequency_departure);
++  return frequency_departure ? new TransitDeparture(*frequency_departure) : departure;
++}
++
++std::optional<TransitDeparture> GraphTile::FindNextDeparture(const uint32_t lineid,
++                                                             const uint32_t current_time,
++                                                             const uint32_t day,
++                                                             const uint32_t dow,
++                                                             bool date_before_tile,
++                                                             bool wheelchair,
++                                                             bool bicycle) const {
++  std::optional<TransitDeparture> frequency_departure;
++  const auto* departure =
++      FindNextDepartureImpl(lineid, current_time, day, dow, date_before_tile, wheelchair, bicycle,
++                            frequency_departure);
++  if (departure) {
++    return *departure;
++  }
++  return std::nullopt;
++}
++
++const TransitDeparture*
++GraphTile::FindNextDepartureImpl(const uint32_t lineid,
++                                 const uint32_t current_time,
++                                 const uint32_t day,
++                                 const uint32_t dow,
++                                 bool date_before_tile,
++                                 bool wheelchair,
++                                 bool bicycle,
++                                 std::optional<TransitDeparture>& frequency_departure) const {
+   uint32_t count = header_->departurecount();
+   if (count == 0) {
+     return nullptr;
+@@ -985,11 +1018,11 @@ const TransitDeparture* GraphTile::GetNextDeparture(const uint32_t lineid,
+       if (departure_time >= end_time)
+         continue;
+ 
+-      // make a new departure with a guess for departure time          ;
+-      return new TransitDeparture(d.lineid(), d.tripid(), d.routeindex(), d.blockid(),
+-                                  d.headsign_offset(), departure_time, d.end_time(), d.frequency(),
+-                                  d.elapsed_time(), d.schedule_index(), d.wheelchair_accessible(),
+-                                  d.bicycle_accessible());
++      // Store the computed departure in caller-owned temporary storage.
++      return &frequency_departure.emplace(
++          d.lineid(), d.tripid(), d.routeindex(), d.blockid(), d.headsign_offset(), departure_time,
++          d.end_time(), d.frequency(), d.elapsed_time(), d.schedule_index(), d.wheelchair_accessible(),
++          d.bicycle_accessible());
+     }
+   }
+ 
+diff --git a/src/mjolnir/validatetransit.cc b/src/mjolnir/validatetransit.cc
+index ea47368..4543c9b 100644
+--- a/src/mjolnir/validatetransit.cc
++++ b/src/mjolnir/validatetransit.cc
+@@ -74,8 +74,8 @@ bool WalkTransitLines(const GraphId& n_graphId,
+     // all should be a transit lines, but make sure.
+     if (de->IsTransitLine()) {
+ 
+-      const TransitDeparture* departure =
+-          endnodetile->GetNextDeparture(de->lineid(), localtime, day, dow, false, false, false);
++      auto departure =
++          endnodetile->FindNextDeparture(de->lineid(), localtime, day, dow, false, false, false);
+ 
+       // Don't want to walk an edge at a particular time more than once.
+       bool visited = false;
+diff --git a/src/thor/dijkstras.cc b/src/thor/dijkstras.cc
+index b15161c..524fbad 100644
+--- a/src/thor/dijkstras.cc
++++ b/src/thor/dijkstras.cc
+@@ -512,8 +512,8 @@ void Dijkstras::ExpandForwardMultiModal(GraphReader& graphreader,
+       }
+ 
+       // Look up the next departure along this edge
+-      const TransitDeparture* departure =
+-          tile->GetNextDeparture(directededge->lineid(), offset_time.day_seconds(), day_, dow_,
++      auto departure =
++          tile->FindNextDeparture(directededge->lineid(), offset_time.day_seconds(), day_, dow_,
+                                  date_before_tile_, tc->wheelchair(), tc->bicycle());
+       if (departure) {
+         // Check if there has been a mode change
+@@ -533,12 +533,12 @@ void Dijkstras::ExpandForwardMultiModal(GraphReader& graphreader,
+           if (pred.tripid() > 0) {
+             // tripId > 0 means the prior edge was a transit edge and this
+             // is an "in-station" transfer. Add a small transfer time and
+-            // call GetNextDeparture again if we cannot make the current
++            // call FindNextDeparture again if we cannot make the current
+             // departure.
+             // TODO - is there a better way?
+             if (offset_time.day_seconds() + 30 > departure->departure_time()) {
+               departure =
+-                  tile->GetNextDeparture(directededge->lineid(), offset_time.day_seconds() + 30, day_,
++                  tile->FindNextDeparture(directededge->lineid(), offset_time.day_seconds() + 30, day_,
+                                          dow_, date_before_tile_, tc->wheelchair(), tc->bicycle());
+               if (!departure) {
+                 continue;
+@@ -560,7 +560,7 @@ void Dijkstras::ExpandForwardMultiModal(GraphReader& graphreader,
+ 
+         // Change mode and costing to transit. Add edge cost.
+         mode_ = travel_mode_t::kPublicTransit;
+-        newcost += tc->EdgeCost(directededge, departure, offset_time.day_seconds());
++        newcost += tc->EdgeCost(directededge, &*departure, offset_time.day_seconds());
+       } else {
+         // No matching departures found for this edge
+         continue;
+diff --git a/src/thor/multimodal_transit.cc b/src/thor/multimodal_transit.cc
+index 4b6c9cc..bc84809 100644
+--- a/src/thor/multimodal_transit.cc
++++ b/src/thor/multimodal_transit.cc
+@@ -339,8 +339,8 @@ bool MultiModalPathAlgorithm::ExpandForward(GraphReader& graphreader,
+       }
+ 
+       // Look up the next departure along this edge
+-      const TransitDeparture* departure =
+-          tile->GetNextDeparture(directededge->lineid(), offset_time.day_seconds(), day_, dow_,
++      auto departure =
++          tile->FindNextDeparture(directededge->lineid(), offset_time.day_seconds(), day_, dow_,
+                                  date_before_tile_, tc->wheelchair(), tc->bicycle());
+ 
+       if (departure) {
+@@ -361,12 +361,12 @@ bool MultiModalPathAlgorithm::ExpandForward(GraphReader& graphreader,
+           if (pred.tripid() > 0) {
+             // tripId > 0 means the prior edge was a transit edge and this
+             // is an "in-station" transfer. Add a small transfer time and
+-            // call GetNextDeparture again if we cannot make the current
++            // call FindNextDeparture again if we cannot make the current
+             // departure.
+             // TODO - let's get the transfers.txt implemented!
+             if (offset_time.day_seconds() + 30 > departure->departure_time()) {
+               departure =
+-                  tile->GetNextDeparture(directededge->lineid(), offset_time.day_seconds() + 30, day_,
++                  tile->FindNextDeparture(directededge->lineid(), offset_time.day_seconds() + 30, day_,
+                                          dow_, date_before_tile_, tc->wheelchair(), tc->bicycle());
+               if (!departure) {
+                 continue;
+@@ -388,7 +388,7 @@ bool MultiModalPathAlgorithm::ExpandForward(GraphReader& graphreader,
+ 
+         // Change mode and costing to transit. Add edge cost.
+         mode_ = travel_mode_t::kPublicTransit;
+-        newcost += tc->EdgeCost(directededge, departure, offset_time.day_seconds());
++        newcost += tc->EdgeCost(directededge, &*departure, offset_time.day_seconds());
+       } else {
+         // No matching departures found for this edge
+         continue;
+diff --git a/test/gurka/test_gtfs.cc b/test/gurka/test_gtfs.cc
+index fb4b4c0..97e7d29 100644
+--- a/test/gurka/test_gtfs.cc
++++ b/test/gurka/test_gtfs.cc
+@@ -834,6 +834,7 @@ TEST(GtfsExample, MakeTile) {
+   GraphReader reader(pt.get_child("mjolnir"));
+   auto tileids = reader.GetTileSet();
+   size_t transit_nodes = 0;
++  size_t fixed_departures = 0;
+   std::unordered_map<baldr::Use, size_t> uses;
+   std::unordered_set<uint32_t> routes_colors;
+   std::unordered_set<std::string> routes_onestopids;
+@@ -855,10 +856,25 @@ TEST(GtfsExample, MakeTile) {
+         EXPECT_TRUE((edge.forwardaccess() & kPedestrianAccess) ||
+                     (edge.reverseaccess() & kPedestrianAccess));
+       } else if (edge.use() == Use::kRail || edge.use() == Use::kBus) {
+-        const valhalla::baldr::TransitDeparture* dep =
+-            tile->GetNextDeparture(edge.lineid(), 21600, // 06:00 am
++        const auto dep =
++            tile->FindNextDeparture(edge.lineid(), 21600, // 06:00 am
+                                    dt_day, dt_dow, date_before_tile, false, false);
++        ASSERT_TRUE(dep);
+         EXPECT_EQ(dep->elapsed_time(), 180);
++        if (dep->type() == kFixedSchedule) {
++          ++fixed_departures;
++          EXPECT_EQ(dep->departure_time(), 10 * 3600 + 3 * 60);
++          EXPECT_TRUE(dep->wheelchair_accessible());
++          EXPECT_FALSE(dep->bicycle_accessible());
++          const auto* legacy =
++              tile->GetNextDeparture(edge.lineid(), 21600, dt_day, dt_dow, date_before_tile, false,
++                                     false);
++          ASSERT_NE(legacy, nullptr);
++          ASSERT_EQ(legacy->type(), kFixedSchedule);
++          EXPECT_EQ(legacy->departure_time(), dep->departure_time());
++          EXPECT_EQ(legacy, tile->GetNextDeparture(edge.lineid(), 21600, dt_day, dt_dow,
++                                                  date_before_tile, false, false));
++        }
+         const auto shape = tile->edgeinfo(&edge).encoded_shape();
+         EXPECT_FALSE(shape.empty());
+         dep->routeindex();
+@@ -937,6 +953,7 @@ TEST(GtfsExample, MakeTile) {
+     EXPECT_TRUE(routes_colors.find(strtol(c, nullptr, 16)) != routes_colors.end());
+   }
+ 
++  EXPECT_EQ(fixed_departures, 1);
+   EXPECT_EQ(transit_nodes, 15);
+   EXPECT_EQ(uses[Use::kRoad], 14); // + 2 shortcuts
+   EXPECT_EQ(uses[Use::kTransitConnection], 20);
+@@ -968,7 +985,7 @@ TEST(GtfsExample, FrequencyDepartureBeforeEndTime) {
+       if (!edge.IsTransitLine()) {
+         continue;
+       }
+-      const auto* dep = tile->GetNextDeparture(edge.lineid(), current_time, dt_day, dt_dow,
++      const auto dep = tile->FindNextDeparture(edge.lineid(), current_time, dt_day, dt_dow,
+                                                date_before_tile, false, false);
+       if (!dep || dep->type() != kFrequencySchedule) {
+         continue;
+diff --git a/valhalla/baldr/graphtile.h b/valhalla/baldr/graphtile.h
+index 8259cd0..fb49af7 100644
+--- a/valhalla/baldr/graphtile.h
++++ b/valhalla/baldr/graphtile.h
+@@ -604,8 +604,9 @@ public:
+    *                            the tile creation date?
+    * @param   wheelchair        Only find departures with wheelchair access if true
+    * @param   bicycle           Only find departures with bicycle access if true
+-   * @return  Returns a pointer to the transit departure information.
+-   *          Returns nullptr if no departures are found.
++   * @return  Fixed departures are borrowed from the tile; frequency departures are
++   *          owned by the caller and must be deleted. Returns nullptr if none is found.
++   *          Prefer FindNextDeparture for new calls.
+    */
+   const TransitDeparture* GetNextDeparture(const uint32_t lineid,
+                                            const uint32_t current_time,
+@@ -615,6 +616,27 @@ public:
+                                            bool wheelchair,
+                                            bool bicycle) const;
+ 
++  /**
++   * Get the next departure by value using the same search as GetNextDeparture.
++   * @param   lineid            Transit Line Id
++   * @param   current_time      Current time (seconds from midnight).
++   * @param   day               Days since the tile creation date.
++   * @param   dow               Day of week (see graphconstants.h)
++   * @param   date_before_tile  Is the date that was input before
++   *                            the tile creation date?
++   * @param   wheelchair        Only find departures with wheelchair access if true
++   * @param   bicycle           Only find departures with bicycle access if true
++   * @return  Returns the transit departure by value.
++   *          Returns std::nullopt if no departures are found.
++   */
++  std::optional<TransitDeparture> FindNextDeparture(const uint32_t lineid,
++                                                    const uint32_t current_time,
++                                                    const uint32_t day,
++                                                    const uint32_t dow,
++                                                    bool date_before_tile,
++                                                    bool wheelchair,
++                                                    bool bicycle) const;
++
+   /**
+    * Get the departure given the directed edge Id and tripid
+    * @param   lineid  Transit Line Id
+@@ -1120,6 +1142,19 @@ protected:
+    *         the uncompressed data, or nullptr
+    */
+   static graph_tile_ptr DecompressTile(const GraphId& graphid, const std::vector<char>& compressed);
++
++private:
++  // The caller supplies empty storage for a computed frequency departure.
++  // Fixed departures point into the tile; an unsuccessful search returns nullptr.
++  const TransitDeparture*
++  FindNextDepartureImpl(const uint32_t lineid,
++                        const uint32_t current_time,
++                        const uint32_t day,
++                        const uint32_t dow,
++                        bool date_before_tile,
++                        bool wheelchair,
++                        bool bicycle,
++                        std::optional<TransitDeparture>& frequency_departure) const;
+ };
+ 
+ } // namespace baldr
+-- 
+2.56.1
+
