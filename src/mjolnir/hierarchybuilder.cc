@@ -537,6 +537,8 @@ void CreateNodeAssociations(GraphReader& reader,
       reader.Trim();
     }
   }
+  old_to_new.flush();
+  new_to_old.flush();
 }
 
 /**

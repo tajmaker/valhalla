@@ -131,6 +131,34 @@ TEST(Sequence, FinalWriteDuringUnwind) {
   std::filesystem::remove(path);
 }
 
+#ifndef _WIN32
+TEST(Sequence, FailedRemap) {
+  const std::string path = "sequence-remap.bin";
+  const std::string moved = path + ".moved";
+  {
+    sequence<uint32_t> rows(path, true, 4);
+    rows.push_back(11);
+    rows.flush();
+    auto first = rows.begin();
+    rows.push_back(22);
+    std::filesystem::rename(path, moved);
+    EXPECT_THROW(rows.flush(), std::runtime_error);
+    std::filesystem::rename(moved, path);
+    EXPECT_THROW(rows.size(), std::runtime_error);
+    EXPECT_THROW(rows.flush(), std::runtime_error);
+    EXPECT_THROW(rows.push_back(33), std::runtime_error);
+    EXPECT_THROW(*first, std::runtime_error);
+  }
+  {
+    sequence<uint32_t> reopened(path);
+    ASSERT_EQ(reopened.size(), 2);
+    EXPECT_EQ(*reopened[0], 11);
+    EXPECT_EQ(*reopened[1], 22);
+  }
+  std::filesystem::remove(path);
+}
+#endif
+
 // deterministic bit mix so every element's payload is derivable from its insertion index
 uint64_t mix(uint64_t x) {
   x ^= x >> 33;

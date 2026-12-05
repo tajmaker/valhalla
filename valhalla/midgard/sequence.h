@@ -184,8 +184,17 @@ public:
       ptr = mmap(nullptr, new_count * sizeof(T), (readonly ? PROT_READ : PROT_READ | PROT_WRITE),
                  MAP_SHARED, fd, 0);
       if (ptr == MAP_FAILED) {
-        throw std::runtime_error(new_file_name + "(mmap): " + strerror(errno));
+        const int error = errno;
+        ptr = nullptr;
+#if defined(_WIN32)
+        _close(fd);
+#else
+        close(fd);
+#endif
+        throw std::runtime_error(new_file_name + "(mmap): " + strerror(error));
       }
+      count = new_count;
+      file_name = new_file_name;
 
 #if defined(_WIN32)
       auto cl = _close(fd);
@@ -196,8 +205,6 @@ public:
       if (cl == -1) {
         throw std::runtime_error(new_file_name + "(close): " + strerror(errno));
       }
-      count = new_count;
-      file_name = new_file_name;
     }
   }
 
@@ -298,6 +305,7 @@ public:
 
   // add an element to the sequence
   void push_back(const T& obj) {
+    check_mapping();
     if (!*file) {
       throw std::runtime_error("sequence: " + file_name + ": write failed");
     }
@@ -497,18 +505,25 @@ public:
 
   // force writing whatever we have in the write_buffer to file
   void flush() {
+    check_mapping();
     if (write_buffer.size()) {
       if (!append_buffer()) {
         throw std::runtime_error("sequence: " + file_name + ": write failed");
       }
       const auto count = memmap.size() + write_buffer.size();
       write_buffer.clear();
-      memmap.map(file_name, count);
+      try {
+        memmap.map(file_name, count);
+      } catch (...) {
+        remap_failed = true;
+        throw;
+      }
     }
   }
 
   // how many things have been written so far
   size_t size() const {
+    check_mapping();
     return memmap.size() + write_buffer.size();
   }
 
@@ -531,6 +546,7 @@ public:
       return *this;
     }
     iterator& operator=(const T& other) {
+      parent->check_mapping();
       // If index is beyond the end of the mmap buffer, then
       // access items that may be in the write_buffer.
       if (index >= parent->memmap.size()) {
@@ -541,6 +557,7 @@ public:
       return *this;
     }
     operator T() {
+      parent->check_mapping();
       // If index is beyond the end of the mmap buffer, then
       // access items that may be in the write_buffer.
       if (index >= parent->memmap.size()) {
@@ -635,6 +652,7 @@ public:
 
   iterator at(size_t index) {
     // dump to file and make an element
+    check_mapping();
     return iterator(this, index);
   }
 
@@ -661,10 +679,19 @@ public:
 
   // invalid end iterator
   iterator end() {
-    return iterator(this, memmap.size() + write_buffer.size());
+    return iterator(this, size());
   }
 
 private:
+  // The append was committed to the file, but the in-memory view is no longer usable.
+  bool remap_failed = false;
+
+  void check_mapping() const {
+    if (remap_failed) {
+      throw std::runtime_error("sequence: " + file_name + ": remap failed");
+    }
+  }
+
   bool append_buffer() {
     file->seekp(0, std::ios_base::end);
     file->write(reinterpret_cast<const char*>(write_buffer.data()), write_buffer.size() * sizeof(T));

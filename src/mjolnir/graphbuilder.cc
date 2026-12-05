@@ -344,6 +344,8 @@ void ConstructEdges(const std::string& ways_file,
       }
     }
   }
+  edges.flush();
+  nodes.flush();
   LOG_INFO("Finished with " + std::to_string(edges.size()) + " graph edges");
 }
 
