@@ -1,0 +1,76 @@
+name: Valhalla 6412 candidate sanitizers
+on:
+  push:
+    branches:
+      - experiment/valhalla-6412-green-ci
+    paths:
+      - .github/workflows/valhalla-6412-sanitizers.yml
+permissions:
+  contents: read
+jobs:
+  ownership:
+    if: github.repository == 'tajmaker/valhalla'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    env:
+      EXPECTED_BASE: abbd278e78696df3ddb40388db770369ba7d7d19
+      EXPECTED_TREE: b11873acb7998ef2dad027d49a5c870a005f7fe2
+      PATCH_SHA256: 2df160e84010940ed79804fc3561f8723e4841b5b8b161c2656b189027ff358d
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      LSAN_OPTIONS: exitcode=66
+    steps:
+      - name: Check out CI-only branch revision
+        uses: actions/checkout@v6
+        with:
+          path: ci
+          persist-credentials: false
+      - name: Check out immutable source base
+        uses: actions/checkout@v6
+        with:
+          ref: abbd278e78696df3ddb40388db770369ba7d7d19
+          path: source
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify patch and exact source tree
+        working-directory: source
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_BASE"
+          patch="$GITHUB_WORKSPACE/ci/review/valhalla-6412-abi-compatible.patch"
+          printf '%s  %s\n' "$PATCH_SHA256" "$patch" | sha256sum -c
+          git apply --index "$patch"
+          git diff --cached --check
+          tree="$(git write-tree)"
+          echo "Candidate source tree: $tree"
+          test "$tree" = "$EXPECTED_TREE"
+      - name: Install official Linux build dependencies
+        working-directory: source
+        run: |
+          ./scripts/install-linux-deps.sh --no-prime-server
+          sudo apt-get install -y --no-install-recommends ninja-build
+      - name: Build synthetic GTFS test with AddressSanitizer and LeakSanitizer
+        working-directory: source
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            '-DCMAKE_C_FLAGS_DEBUG=-O0 -g1 -fsanitize=address -fno-omit-frame-pointer' \
+            '-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g1 -fsanitize=address -fno-omit-frame-pointer' \
+            '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address -no-pie' \
+            -DENABLE_TESTS=ON -DENABLE_SERVICES=OFF -DENABLE_HTTP=OFF \
+            -DENABLE_TOOLS=OFF -DENABLE_DATA_TOOLS=ON -DENABLE_GEOTIFF=OFF \
+            -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_NODE_BINDINGS=OFF \
+            -DENABLE_SINGLE_FILES_WERROR=OFF
+          cmake --build build --target gurka_gtfs --parallel 2
+      - name: Verify fixed and frequency departures and leak-free ownership
+        working-directory: source
+        run: |
+          LOCPATH="$PWD/locales" build/test/gurka/gurka_gtfs \
+            --gtest_filter='GtfsExample.WriteGtfs:GtfsExample.MakeProto:GtfsExample.MakeTile:GtfsExample.FrequencyDepartureBeforeEndTime' \
+            2>&1 | tee "$RUNNER_TEMP/frequency-sanitizers.log"
+          grep -Eq '\[ *PASSED *\] 4 tests' "$RUNNER_TEMP/frequency-sanitizers.log"
+      - name: Check remaining synthetic GTFS routing and isochrone behavior
+        working-directory: source
+        run: |
+          LOCPATH="$PWD/locales" build/test/gurka/gurka_gtfs \
+            --gtest_filter='GtfsExample.bicycle_locate:GtfsExample.route_trip1:GtfsExample.route_trip4:GtfsExample.isochrones:GtfsExample.status' \
+            2>&1 | tee "$RUNNER_TEMP/routing-sanitizers.log"
+          grep -Eq '\[ *PASSED *\] 5 tests' "$RUNNER_TEMP/routing-sanitizers.log"
