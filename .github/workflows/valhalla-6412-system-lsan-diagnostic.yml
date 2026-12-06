@@ -1,0 +1,43 @@
+name: Isolate the Valhalla native test runner locale allocation
+on:
+  push:
+    branches:
+      - experiment/valhalla-6412-green-ci
+    paths:
+      - .github/workflows/valhalla-6412-system-lsan-diagnostic.yml
+permissions:
+  contents: read
+jobs:
+  system-library-only:
+    if: github.repository == 'tajmaker/valhalla'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: abbd278e78696df3ddb40388db770369ba7d7d19
+          persist-credentials: false
+      - name: Compare identical C programs with and without Ubuntu p11-kit
+        shell: bash
+        run: |
+          dir="$(mktemp -d)"
+          printf '%s\n' 'int main(void) { return 0; }' > "$dir/empty.c"
+          gcc -g1 -fsanitize=address -no-pie "$dir/empty.c" -o "$dir/control"
+          gcc -g1 -fsanitize=address -no-pie "$dir/empty.c" \
+            -Wl,--no-as-needed -l:libp11-kit.so.0 -Wl,--as-needed -o "$dir/with-p11-kit"
+          ldd "$dir/with-p11-kit"
+          dpkg-query -W libc6 libp11-kit0 libasan8
+          for program in control with-p11-kit; do
+            for environment in without-locpath with-locpath; do
+              set +e
+              if [[ "$environment" == with-locpath ]]; then
+                env LOCPATH="$PWD/locales" ASAN_OPTIONS=detect_leaks=1 LSAN_OPTIONS=exitcode=66 "$dir/$program" > "$dir/result.log" 2>&1
+              else
+                env -u LOCPATH ASAN_OPTIONS=detect_leaks=1 LSAN_OPTIONS=exitcode=66 "$dir/$program" > "$dir/result.log" 2>&1
+              fi
+              status=$?
+              set -e
+              printf '\n%s / %s = %s\n' "$program" "$environment" "$status"
+              cat "$dir/result.log"
+            done
+          done
