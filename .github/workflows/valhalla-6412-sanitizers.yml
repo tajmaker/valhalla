@@ -48,6 +48,7 @@ jobs:
           ./scripts/install-linux-deps.sh --no-prime-server
           sudo apt-get install -y --no-install-recommends ninja-build
       - name: Build synthetic GTFS test with AddressSanitizer and LeakSanitizer
+        id: build
         working-directory: source
         run: |
           cmake -S . -B build -G Ninja \
@@ -60,13 +61,32 @@ jobs:
             -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_NODE_BINDINGS=OFF \
             -DENABLE_SINGLE_FILES_WERROR=OFF
           cmake --build build --target gurka_gtfs --parallel 2
-      - name: Run the entire synthetic GTFS fixture in one process
+      - name: Reproduce the exact 67-byte allocation without Valhalla
         working-directory: source
         shell: bash
         run: |
-          # The initial logs isolated one unrelated locale allocation to Ubuntu's p11-kit.
-          printf '%s\n' 'leak:libp11-kit.so.0' > "$RUNNER_TEMP/gtfs-system-lsan.supp"
-          LSAN_OPTIONS="exitcode=66:print_suppressions=1:suppressions=$RUNNER_TEMP/gtfs-system-lsan.supp" \
-            LOCPATH="$PWD/locales" build/test/gurka/gurka_gtfs --gtest_filter='GtfsExample.*' \
+          dir="$(mktemp -d)"
+          printf '%s\n' 'int main(void) { return 0; }' > "$dir/empty.c"
+          gcc -g1 -fsanitize=address -no-pie "$dir/empty.c" -o "$dir/control"
+          gcc -g1 -fsanitize=address -no-pie "$dir/empty.c" \
+            -Wl,--no-as-needed -l:libp11-kit.so.0 -Wl,--as-needed -o "$dir/p11"
+          LOCPATH="$PWD/locales" "$dir/control"
+          env -u LOCPATH "$dir/p11"
+          set +e
+          LOCPATH="$PWD/locales" "$dir/p11" > "$dir/p11-locale.log" 2>&1
+          status=$?
+          set -e
+          cat "$dir/p11-locale.log"
+          test "$status" -eq 66
+          grep -F '67 byte(s) leaked in 1 allocation(s)' "$dir/p11-locale.log"
+          grep -F 'newlocale' "$dir/p11-locale.log"
+          grep -F 'libp11-kit.so.0' "$dir/p11-locale.log"
+      - name: Run all nine GTFS tests in one process with no suppression
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: source
+        shell: bash
+        run: |
+          # This fixture uses the runner default locale; it does not test bundled locales.
+          env -u LOCPATH build/test/gurka/gurka_gtfs --gtest_filter='GtfsExample.*' \
             2>&1 | tee "$RUNNER_TEMP/gtfs-sanitizers.log"
           grep -Eq '\[ *PASSED *\] 9 tests' "$RUNNER_TEMP/gtfs-sanitizers.log"
