@@ -1,0 +1,106 @@
+From 70830014e8c96b699022009858ed66e571b1a046 Mon Sep 17 00:00:00 2001
+From: "OSS Contributor (AI)" <oss-contributor@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 14:29:34 +0500
+Subject: [PATCH] Restore sequence layout and prepare mapping path before
+ resource acquisition
+
+AI assistance: OpenAI Codex. Follow-up candidate for human review; not submitted upstream.
+---
+ valhalla/midgard/sequence.h | 36 +++++++++++++++++++-----------------
+ 1 file changed, 19 insertions(+), 17 deletions(-)
+
+diff --git a/valhalla/midgard/sequence.h b/valhalla/midgard/sequence.h
+index 8d2695c..e3ea268 100644
+--- a/valhalla/midgard/sequence.h
++++ b/valhalla/midgard/sequence.h
+@@ -167,19 +167,20 @@ public:
+            size_t new_count,
+            int advice = POSIX_MADV_NORMAL,
+            bool readonly = false) {
+-    // just in case there was already something
++    // Prepare the path before acquiring resources. It can alias name().
++    std::string mapped_name = new_count ? new_file_name : std::string{};
+     unmap();
+ 
+-    // has to be something to map
+     if (new_count > 0) {
+       auto fd =
+ #if defined(_WIN32)
+-          _open(new_file_name.c_str(), (readonly ? O_RDONLY : O_RDWR), 0);
++          _open(mapped_name.c_str(), (readonly ? O_RDONLY : O_RDWR), 0);
+ #else
+-          open(new_file_name.c_str(), (readonly ? O_RDONLY : O_RDWR), 0);
++          open(mapped_name.c_str(), (readonly ? O_RDONLY : O_RDWR), 0);
+ #endif
+       if (fd == -1) {
+-        throw std::runtime_error(new_file_name + "(open): " + strerror(errno));
++        const int error = errno;
++        throw std::runtime_error(mapped_name + "(open): " + strerror(error));
+       }
+       ptr = mmap(nullptr, new_count * sizeof(T), (readonly ? PROT_READ : PROT_READ | PROT_WRITE),
+                  MAP_SHARED, fd, 0);
+@@ -191,20 +192,23 @@ public:
+ #else
+         close(fd);
+ #endif
+-        throw std::runtime_error(new_file_name + "(mmap): " + strerror(error));
++        throw std::runtime_error(mapped_name + "(mmap): " + strerror(error));
+       }
+       count = new_count;
+-      file_name = new_file_name;
++      file_name.swap(mapped_name);
+ 
+ #if defined(_WIN32)
+-      auto cl = _close(fd);
++      const auto cl = _close(fd);
+ #else
+-      auto cl = close(fd);
+-      posix_madvise(ptr, new_count * sizeof(T), advice);
++      const auto cl = close(fd);
+ #endif
+       if (cl == -1) {
+-        throw std::runtime_error(new_file_name + "(close): " + strerror(errno));
++        const int error = errno;
++        throw std::runtime_error(file_name + "(close): " + strerror(error));
+       }
++#if !defined(_WIN32)
++      posix_madvise(ptr, new_count * sizeof(T), advice);
++#endif
+     }
+   }
+ 
+@@ -298,7 +302,7 @@ public:
+   ~sequence() {
+     // No mapping is needed at destruction. Report a final write failure without
+     // throwing during unwinding or retrying a previously failed append.
+-    if (!write_buffer.empty() && *file && !append_buffer()) {
++    if (!write_buffer.empty() && file && *file && !append_buffer()) {
+       std::fprintf(stderr, "sequence: %s: write failed\n", file_name.c_str());
+     }
+   }
+@@ -515,7 +519,8 @@ public:
+       try {
+         memmap.map(file_name, count);
+       } catch (...) {
+-        remap_failed = true;
++        // The append succeeded, but this object no longer has a usable view.
++        file.reset();
+         throw;
+       }
+     }
+@@ -683,11 +688,8 @@ public:
+   }
+ 
+ private:
+-  // The append was committed to the file, but the in-memory view is no longer usable.
+-  bool remap_failed = false;
+-
+   void check_mapping() const {
+-    if (remap_failed) {
++    if (!file) {
+       throw std::runtime_error("sequence: " + file_name + ": remap failed");
+     }
+   }
+-- 
+2.56.1
+
