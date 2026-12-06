@@ -60,17 +60,13 @@ jobs:
             -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_NODE_BINDINGS=OFF \
             -DENABLE_SINGLE_FILES_WERROR=OFF
           cmake --build build --target gurka_gtfs --parallel 2
-      - name: Verify fixed and frequency departures and leak-free ownership
+      - name: Run the entire synthetic GTFS fixture in one process
         working-directory: source
+        shell: bash
         run: |
-          LOCPATH="$PWD/locales" build/test/gurka/gurka_gtfs \
-            --gtest_filter='GtfsExample.WriteGtfs:GtfsExample.MakeProto:GtfsExample.MakeTile:GtfsExample.FrequencyDepartureBeforeEndTime' \
-            2>&1 | tee "$RUNNER_TEMP/frequency-sanitizers.log"
-          grep -Eq '\[ *PASSED *\] 4 tests' "$RUNNER_TEMP/frequency-sanitizers.log"
-      - name: Check remaining synthetic GTFS routing and isochrone behavior
-        working-directory: source
-        run: |
-          LOCPATH="$PWD/locales" build/test/gurka/gurka_gtfs \
-            --gtest_filter='GtfsExample.bicycle_locate:GtfsExample.route_trip1:GtfsExample.route_trip4:GtfsExample.isochrones:GtfsExample.status' \
-            2>&1 | tee "$RUNNER_TEMP/routing-sanitizers.log"
-          grep -Eq '\[ *PASSED *\] 5 tests' "$RUNNER_TEMP/routing-sanitizers.log"
+          # The initial logs isolated one unrelated locale allocation to Ubuntu's p11-kit.
+          printf '%s\n' 'leak:libp11-kit.so.0' > "$RUNNER_TEMP/gtfs-system-lsan.supp"
+          LSAN_OPTIONS="exitcode=66:print_suppressions=1:suppressions=$RUNNER_TEMP/gtfs-system-lsan.supp" \
+            LOCPATH="$PWD/locales" build/test/gurka/gurka_gtfs --gtest_filter='GtfsExample.*' \
+            2>&1 | tee "$RUNNER_TEMP/gtfs-sanitizers.log"
+          grep -Eq '\[ *PASSED *\] 9 tests' "$RUNNER_TEMP/gtfs-sanitizers.log"
