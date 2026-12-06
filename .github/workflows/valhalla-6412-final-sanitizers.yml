@@ -1,0 +1,69 @@
+name: Valhalla 6412 complete GTFS ownership validation
+on:
+  push:
+    branches:
+      - experiment/valhalla-6412-full-candidate-ci
+    paths:
+      - .github/workflows/valhalla-6412-final-sanitizers.yml
+permissions:
+  contents: read
+jobs:
+  ownership:
+    if: github.repository == 'tajmaker/valhalla'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    env:
+      EXPECTED_BASE: abbd278e78696df3ddb40388db770369ba7d7d19
+      EXPECTED_TREE: 0f06ebf733279dbd367c35359d5038f6fabbaecf
+      PATCH_SHA256: 1b66f4b5b0d9d7c7143a5f46dc00d0f2307ff3e695aa25144853f8a1b526e0a1
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      LSAN_OPTIONS: exitcode=66
+    steps:
+      - name: Check out CI-only branch revision
+        uses: actions/checkout@v6
+        with:
+          path: ci
+          persist-credentials: false
+      - name: Check out immutable source base
+        uses: actions/checkout@v6
+        with:
+          ref: abbd278e78696df3ddb40388db770369ba7d7d19
+          path: source
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify patch and exact source tree
+        working-directory: source
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_BASE"
+          patch="$GITHUB_WORKSPACE/ci/review/Valhalla-6412-complete-transit-ownership.patch"
+          printf '%s  %s\n' "$PATCH_SHA256" "$patch" | sha256sum -c
+          git apply --index "$patch"
+          git diff --cached --check
+          tree="$(git write-tree)"
+          echo "Candidate source tree: $tree"
+          test "$tree" = "$EXPECTED_TREE"
+      - name: Install official Linux build dependencies
+        working-directory: source
+        run: |
+          ./scripts/install-linux-deps.sh --no-prime-server
+          sudo apt-get install -y --no-install-recommends ninja-build
+      - name: Build synthetic GTFS test with AddressSanitizer and LeakSanitizer
+        working-directory: source
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            '-DCMAKE_C_FLAGS_DEBUG=-O0 -g1 -fsanitize=address -fno-omit-frame-pointer' \
+            '-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g1 -fsanitize=address -fno-omit-frame-pointer' \
+            '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address -no-pie' \
+            -DENABLE_TESTS=ON -DENABLE_SERVICES=OFF -DENABLE_HTTP=OFF \
+            -DENABLE_TOOLS=OFF -DENABLE_DATA_TOOLS=ON -DENABLE_GEOTIFF=OFF \
+            -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_NODE_BINDINGS=OFF \
+            -DENABLE_SINGLE_FILES_WERROR=OFF
+          cmake --build build --target gurka_gtfs --parallel 2
+      - name: Run all nine GTFS tests in one process with no suppression
+        working-directory: source
+        shell: bash
+        run: |
+          env -u LOCPATH build/test/gurka/gurka_gtfs --gtest_filter='GtfsExample.*' \
+            2>&1 | tee "$RUNNER_TEMP/gtfs-sanitizers.log"
+          grep -Eq '\[ *PASSED *\] 9 tests' "$RUNNER_TEMP/gtfs-sanitizers.log"
