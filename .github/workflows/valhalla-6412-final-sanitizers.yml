@@ -14,8 +14,8 @@ jobs:
     timeout-minutes: 95
     env:
       EXPECTED_BASE: abbd278e78696df3ddb40388db770369ba7d7d19
-      EXPECTED_TREE: 0f06ebf733279dbd367c35359d5038f6fabbaecf
-      PATCH_SHA256: 1b66f4b5b0d9d7c7143a5f46dc00d0f2307ff3e695aa25144853f8a1b526e0a1
+      EXPECTED_TREE: 69d551e06dbd285a0729e324a98b83950ade0b79
+      PATCH_SHA256: 13839447671e9b7a3318ed0993982ba9fb609a96951ad0f591f316f2036554fc
       ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
       LSAN_OPTIONS: exitcode=66
     steps:
@@ -35,7 +35,7 @@ jobs:
         working-directory: source
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED_BASE"
-          patch="$GITHUB_WORKSPACE/ci/review/Valhalla-6412-complete-transit-ownership.patch"
+          patch="$GITHUB_WORKSPACE/ci/review/Valhalla-6412-complete-ownership-null-guard.patch"
           printf '%s  %s\n' "$PATCH_SHA256" "$patch" | sha256sum -c
           git apply --index "$patch"
           git diff --cached --check
