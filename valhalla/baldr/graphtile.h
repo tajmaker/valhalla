@@ -604,8 +604,9 @@ public:
    *                            the tile creation date?
    * @param   wheelchair        Only find departures with wheelchair access if true
    * @param   bicycle           Only find departures with bicycle access if true
-   * @return  Returns a pointer to the transit departure information.
-   *          Returns nullptr if no departures are found.
+   * @return  Fixed departures are borrowed from the tile; frequency departures are
+   *          owned by the caller and must be deleted. Returns nullptr if none is found.
+   *          Prefer FindNextDeparture for new calls.
    */
   const TransitDeparture* GetNextDeparture(const uint32_t lineid,
                                            const uint32_t current_time,
@@ -616,16 +617,43 @@ public:
                                            bool bicycle) const;
 
   /**
+   * Get the next departure by value using the same search as GetNextDeparture.
+   * @param   lineid            Transit Line Id
+   * @param   current_time      Current time (seconds from midnight).
+   * @param   day               Days since the tile creation date.
+   * @param   dow               Day of week (see graphconstants.h)
+   * @param   date_before_tile  Is the date that was input before
+   *                            the tile creation date?
+   * @param   wheelchair        Only find departures with wheelchair access if true
+   * @param   bicycle           Only find departures with bicycle access if true
+   * @return  Returns the transit departure by value.
+   *          Returns std::nullopt if no departures are found.
+   */
+  std::optional<TransitDeparture> FindNextDeparture(const uint32_t lineid,
+                                                    const uint32_t current_time,
+                                                    const uint32_t day,
+                                                    const uint32_t dow,
+                                                    bool date_before_tile,
+                                                    bool wheelchair,
+                                                    bool bicycle) const;
+
+  /**
    * Get the departure given the directed edge Id and tripid
    * @param   lineid  Transit Line Id
    * @param   tripid  Trip Id.
    * @param   current_time      Current time (seconds from midnight).
-   * @return  Returns a pointer to the transit departure information.
-   *          Returns nullptr if no departure is found.
+   * @return  Fixed departures are borrowed from the tile; frequency departures are
+   *          owned by the caller and must be deleted. Returns nullptr if none is found.
+   *          Prefer FindTransitDeparture for new calls.
    */
   const TransitDeparture* GetTransitDeparture(const uint32_t lineid,
                                               const uint32_t tripid,
                                               const uint32_t current_time) const;
+
+  // The corresponding lookup by value avoids transferring ownership.
+  std::optional<TransitDeparture> FindTransitDeparture(const uint32_t lineid,
+                                                       const uint32_t tripid,
+                                                       const uint32_t current_time) const;
 
   /**
    * Get the departures based on the line Id
@@ -1120,6 +1148,24 @@ protected:
    *         the uncompressed data, or nullptr
    */
   static graph_tile_ptr DecompressTile(const GraphId& graphid, const std::vector<char>& compressed);
+
+private:
+  // The caller supplies empty storage for a computed frequency departure.
+  // Fixed departures point into the tile; an unsuccessful search returns nullptr.
+  const TransitDeparture*
+  FindNextDepartureImpl(const uint32_t lineid,
+                        const uint32_t current_time,
+                        const uint32_t day,
+                        const uint32_t dow,
+                        bool date_before_tile,
+                        bool wheelchair,
+                        bool bicycle,
+                        std::optional<TransitDeparture>& frequency_departure) const;
+  const TransitDeparture*
+  FindTransitDepartureImpl(const uint32_t lineid,
+                           const uint32_t tripid,
+                           const uint32_t current_time,
+                           std::optional<TransitDeparture>& frequency_departure) const;
 };
 
 } // namespace baldr

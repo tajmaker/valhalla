@@ -929,6 +929,39 @@ const TransitDeparture* GraphTile::GetNextDeparture(const uint32_t lineid,
                                                     bool date_before_tile,
                                                     bool wheelchair,
                                                     bool bicycle) const {
+  std::optional<TransitDeparture> frequency_departure;
+  const auto* departure =
+      FindNextDepartureImpl(lineid, current_time, day, dow, date_before_tile, wheelchair, bicycle,
+                            frequency_departure);
+  return frequency_departure ? new TransitDeparture(*frequency_departure) : departure;
+}
+
+std::optional<TransitDeparture> GraphTile::FindNextDeparture(const uint32_t lineid,
+                                                             const uint32_t current_time,
+                                                             const uint32_t day,
+                                                             const uint32_t dow,
+                                                             bool date_before_tile,
+                                                             bool wheelchair,
+                                                             bool bicycle) const {
+  std::optional<TransitDeparture> frequency_departure;
+  const auto* departure =
+      FindNextDepartureImpl(lineid, current_time, day, dow, date_before_tile, wheelchair, bicycle,
+                            frequency_departure);
+  if (departure) {
+    return *departure;
+  }
+  return std::nullopt;
+}
+
+const TransitDeparture*
+GraphTile::FindNextDepartureImpl(const uint32_t lineid,
+                                 const uint32_t current_time,
+                                 const uint32_t day,
+                                 const uint32_t dow,
+                                 bool date_before_tile,
+                                 bool wheelchair,
+                                 bool bicycle,
+                                 std::optional<TransitDeparture>& frequency_departure) const {
   uint32_t count = header_->departurecount();
   if (count == 0) {
     return nullptr;
@@ -985,11 +1018,11 @@ const TransitDeparture* GraphTile::GetNextDeparture(const uint32_t lineid,
       if (departure_time >= end_time)
         continue;
 
-      // make a new departure with a guess for departure time          ;
-      return new TransitDeparture(d.lineid(), d.tripid(), d.routeindex(), d.blockid(),
-                                  d.headsign_offset(), departure_time, d.end_time(), d.frequency(),
-                                  d.elapsed_time(), d.schedule_index(), d.wheelchair_accessible(),
-                                  d.bicycle_accessible());
+      // Store the computed departure in caller-owned temporary storage.
+      return &frequency_departure.emplace(
+          d.lineid(), d.tripid(), d.routeindex(), d.blockid(), d.headsign_offset(), departure_time,
+          d.end_time(), d.frequency(), d.elapsed_time(), d.schedule_index(), d.wheelchair_accessible(),
+          d.bicycle_accessible());
     }
   }
 
@@ -1003,6 +1036,27 @@ const TransitDeparture* GraphTile::GetNextDeparture(const uint32_t lineid,
 const TransitDeparture* GraphTile::GetTransitDeparture(const uint32_t lineid,
                                                        const uint32_t tripid,
                                                        const uint32_t current_time) const {
+  std::optional<TransitDeparture> frequency_departure;
+  const auto* departure = FindTransitDepartureImpl(lineid, tripid, current_time, frequency_departure);
+  return frequency_departure ? new TransitDeparture(*frequency_departure) : departure;
+}
+
+std::optional<TransitDeparture> GraphTile::FindTransitDeparture(const uint32_t lineid,
+                                                               const uint32_t tripid,
+                                                               const uint32_t current_time) const {
+  std::optional<TransitDeparture> frequency_departure;
+  const auto* departure = FindTransitDepartureImpl(lineid, tripid, current_time, frequency_departure);
+  if (departure) {
+    return *departure;
+  }
+  return std::nullopt;
+}
+
+const TransitDeparture*
+GraphTile::FindTransitDepartureImpl(const uint32_t lineid,
+                                    const uint32_t tripid,
+                                    const uint32_t current_time,
+                                    std::optional<TransitDeparture>& frequency_departure) const {
   uint32_t count = header_->departurecount();
   if (count == 0) {
     return nullptr;
@@ -1049,12 +1103,10 @@ const TransitDeparture* GraphTile::GetTransitDeparture(const uint32_t lineid,
 
       if (departure_time >= current_time && departure_time < end_time) {
         const auto& d = departures_[found];
-        const TransitDeparture* dep =
-            new TransitDeparture(d.lineid(), d.tripid(), d.routeindex(), d.blockid(),
-                                 d.headsign_offset(), departure_time, d.end_time(), d.frequency(),
-                                 d.elapsed_time(), d.schedule_index(), d.wheelchair_accessible(),
-                                 d.bicycle_accessible());
-        return dep;
+        return &frequency_departure.emplace(
+            d.lineid(), d.tripid(), d.routeindex(), d.blockid(), d.headsign_offset(), departure_time,
+            d.end_time(), d.frequency(), d.elapsed_time(), d.schedule_index(), d.wheelchair_accessible(),
+            d.bicycle_accessible());
       }
     }
   }

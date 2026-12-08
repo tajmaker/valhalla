@@ -74,8 +74,8 @@ bool WalkTransitLines(const GraphId& n_graphId,
     // all should be a transit lines, but make sure.
     if (de->IsTransitLine()) {
 
-      const TransitDeparture* departure =
-          endnodetile->GetNextDeparture(de->lineid(), localtime, day, dow, false, false, false);
+      auto departure =
+          endnodetile->FindNextDeparture(de->lineid(), localtime, day, dow, false, false, false);
 
       // Don't want to walk an edge at a particular time more than once.
       bool visited = false;

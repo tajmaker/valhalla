@@ -834,6 +834,7 @@ TEST(GtfsExample, MakeTile) {
   GraphReader reader(pt.get_child("mjolnir"));
   auto tileids = reader.GetTileSet();
   size_t transit_nodes = 0;
+  size_t fixed_departures = 0;
   std::unordered_map<baldr::Use, size_t> uses;
   std::unordered_set<uint32_t> routes_colors;
   std::unordered_set<std::string> routes_onestopids;
@@ -855,10 +856,25 @@ TEST(GtfsExample, MakeTile) {
         EXPECT_TRUE((edge.forwardaccess() & kPedestrianAccess) ||
                     (edge.reverseaccess() & kPedestrianAccess));
       } else if (edge.use() == Use::kRail || edge.use() == Use::kBus) {
-        const valhalla::baldr::TransitDeparture* dep =
-            tile->GetNextDeparture(edge.lineid(), 21600, // 06:00 am
+        const auto dep =
+            tile->FindNextDeparture(edge.lineid(), 21600, // 06:00 am
                                    dt_day, dt_dow, date_before_tile, false, false);
+        ASSERT_TRUE(dep);
         EXPECT_EQ(dep->elapsed_time(), 180);
+        if (dep->type() == kFixedSchedule) {
+          ++fixed_departures;
+          EXPECT_EQ(dep->departure_time(), 10 * 3600 + 3 * 60);
+          EXPECT_TRUE(dep->wheelchair_accessible());
+          EXPECT_FALSE(dep->bicycle_accessible());
+          const auto* legacy =
+              tile->GetNextDeparture(edge.lineid(), 21600, dt_day, dt_dow, date_before_tile, false,
+                                     false);
+          ASSERT_NE(legacy, nullptr);
+          ASSERT_EQ(legacy->type(), kFixedSchedule);
+          EXPECT_EQ(legacy->departure_time(), dep->departure_time());
+          EXPECT_EQ(legacy, tile->GetNextDeparture(edge.lineid(), 21600, dt_day, dt_dow,
+                                                  date_before_tile, false, false));
+        }
         const auto shape = tile->edgeinfo(&edge).encoded_shape();
         EXPECT_FALSE(shape.empty());
         dep->routeindex();
@@ -937,6 +953,7 @@ TEST(GtfsExample, MakeTile) {
     EXPECT_TRUE(routes_colors.find(strtol(c, nullptr, 16)) != routes_colors.end());
   }
 
+  EXPECT_EQ(fixed_departures, 1);
   EXPECT_EQ(transit_nodes, 15);
   EXPECT_EQ(uses[Use::kRoad], 14); // + 2 shortcuts
   EXPECT_EQ(uses[Use::kTransitConnection], 20);
@@ -968,7 +985,7 @@ TEST(GtfsExample, FrequencyDepartureBeforeEndTime) {
       if (!edge.IsTransitLine()) {
         continue;
       }
-      const auto* dep = tile->GetNextDeparture(edge.lineid(), current_time, dt_day, dt_dow,
+      const auto dep = tile->FindNextDeparture(edge.lineid(), current_time, dt_day, dt_dow,
                                                date_before_tile, false, false);
       if (!dep || dep->type() != kFrequencySchedule) {
         continue;
@@ -977,6 +994,12 @@ TEST(GtfsExample, FrequencyDepartureBeforeEndTime) {
       EXPECT_GE(dep->departure_time(), current_time);
       EXPECT_LT(dep->departure_time(), dep->end_time());
       EXPECT_EQ(dep->frequency(), t2_headsecs);
+      const auto matching =
+          tile->FindTransitDeparture(edge.lineid(), dep->tripid(), dep->departure_time());
+      ASSERT_TRUE(matching);
+      EXPECT_EQ(matching->departure_time(), dep->departure_time());
+      // A frequency window ends exclusively, including lookups by trip ID.
+      EXPECT_FALSE(tile->FindTransitDeparture(edge.lineid(), dep->tripid(), dep->end_time()));
     }
   }
   EXPECT_EQ(frequency_deps, 2);

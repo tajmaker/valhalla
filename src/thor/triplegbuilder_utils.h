@@ -264,8 +264,8 @@ private:
       // If this edge has a trip id then there is a transit departure
       if (trip_id) {
 
-        const valhalla::baldr::TransitDeparture* transit_departure =
-            graphtile->GetTransitDeparture(graphtile->directededge(edge.id())->lineid(), trip_id,
+        const auto transit_departure =
+            graphtile->FindTransitDeparture(graphtile->directededge(edge.id())->lineid(), trip_id,
                                            time_info.second_of_week %
                                                valhalla::midgard::kSecondsPerDay);
 
@@ -278,8 +278,9 @@ private:
 
           // if the departure is in the past or too far in the future, we flag the schedule "assumed"
           if (graphtile->header()->date_created() > origin_pivot_days ||
-              days_from_creation >
-                  graphtile->GetTransitSchedule(transit_departure->schedule_index())->end_day()) {
+              (transit_departure &&
+               days_from_creation >
+                   graphtile->GetTransitSchedule(transit_departure->schedule_index())->end_day())) {
             // Set assumed schedule if requested
             if (controller(valhalla::baldr::kNodeTransitPlatformInfoAssumedSchedule)) {
               transit_platform_info->set_assumed_schedule(true);

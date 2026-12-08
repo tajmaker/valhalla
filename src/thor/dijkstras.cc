@@ -512,8 +512,8 @@ void Dijkstras::ExpandForwardMultiModal(GraphReader& graphreader,
       }
 
       // Look up the next departure along this edge
-      const TransitDeparture* departure =
-          tile->GetNextDeparture(directededge->lineid(), offset_time.day_seconds(), day_, dow_,
+      auto departure =
+          tile->FindNextDeparture(directededge->lineid(), offset_time.day_seconds(), day_, dow_,
                                  date_before_tile_, tc->wheelchair(), tc->bicycle());
       if (departure) {
         // Check if there has been a mode change
@@ -533,12 +533,12 @@ void Dijkstras::ExpandForwardMultiModal(GraphReader& graphreader,
           if (pred.tripid() > 0) {
             // tripId > 0 means the prior edge was a transit edge and this
             // is an "in-station" transfer. Add a small transfer time and
-            // call GetNextDeparture again if we cannot make the current
+            // call FindNextDeparture again if we cannot make the current
             // departure.
             // TODO - is there a better way?
             if (offset_time.day_seconds() + 30 > departure->departure_time()) {
               departure =
-                  tile->GetNextDeparture(directededge->lineid(), offset_time.day_seconds() + 30, day_,
+                  tile->FindNextDeparture(directededge->lineid(), offset_time.day_seconds() + 30, day_,
                                          dow_, date_before_tile_, tc->wheelchair(), tc->bicycle());
               if (!departure) {
                 continue;
@@ -560,7 +560,7 @@ void Dijkstras::ExpandForwardMultiModal(GraphReader& graphreader,
 
         // Change mode and costing to transit. Add edge cost.
         mode_ = travel_mode_t::kPublicTransit;
-        newcost += tc->EdgeCost(directededge, departure, offset_time.day_seconds());
+        newcost += tc->EdgeCost(directededge, &*departure, offset_time.day_seconds());
       } else {
         // No matching departures found for this edge
         continue;
