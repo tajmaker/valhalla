@@ -1,0 +1,42 @@
+name: Valhalla indoor fractional levels
+on:
+  push:
+    branches:
+      - experiment/valhalla-6581-levels-ci
+permissions:
+  contents: read
+jobs:
+  gurka-indoor:
+    if: github.repository == 'tajmaker/valhalla'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      EXPECTED_SHA: e9f9c47f5237085b22b47156add885a8251b6fd6
+      EXPECTED_TREE: 7a82d6a5c494e493e2bebfcee8280b7a3764eb92
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: e9f9c47f5237085b22b47156add885a8251b6fd6
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify exact candidate
+        run: |
+          git log -1 --format='%H %T'
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+      - name: Install Valhalla build dependencies
+        run: |
+          ./scripts/install-linux-deps.sh --no-prime-server
+          sudo apt-get install -y --no-install-recommends ninja-build libssl-dev
+      - name: Build indoor tests
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug '-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g0' \
+            -DENABLE_TESTS=ON -DENABLE_SERVICES=OFF -DENABLE_HTTP=OFF \
+            -DENABLE_TOOLS=OFF -DENABLE_DATA_TOOLS=ON -DENABLE_GEOTIFF=OFF \
+            -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_NODE_BINDINGS=OFF \
+            -DENABLE_SINGLE_FILES_WERROR=OFF
+          cmake --build build --target gurka_indoor --parallel 2
+      - name: Run indoor suite on generated tiles
+        working-directory: build
+        run: ./test/gurka/gurka_indoor --gtest_color=no
