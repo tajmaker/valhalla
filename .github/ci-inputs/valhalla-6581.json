@@ -1,0 +1,8 @@
+{
+  "issue": 6581,
+  "candidate": "e9f9c47f5237085b22b47156add885a8251b6fd6",
+  "tree": "7a82d6a5c494e493e2bebfcee8280b7a3764eb92",
+  "upstream": "a9ace160f4f9dc82910068508168d1687a6ad44b",
+  "target": "gurka_indoor",
+  "purpose": "Verify encoded tiles, pedestrian stairs instructions, and numeric JSON level changes."
+}
