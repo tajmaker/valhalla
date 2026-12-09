@@ -1,0 +1,42 @@
+name: Valhalla tile checksum regression
+on:
+  push:
+    branches:
+      - experiment/valhalla-6587-checksum-ci
+permissions:
+  contents: read
+jobs:
+  test-checksum:
+    if: github.repository == 'tajmaker/valhalla'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      EXPECTED_SHA: aadff7926829a91cd5f84004d50a757b86a4e72f
+      EXPECTED_TREE: 6cde3d3280d9d0e172d8adbe3e2d158cc35b3345
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: aadff7926829a91cd5f84004d50a757b86a4e72f
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify exact candidate
+        run: |
+          git log -1 --format='%H %T'
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+      - name: Install Valhalla build dependencies
+        run: |
+          ./scripts/install-linux-deps.sh --no-prime-server
+          sudo apt-get install -y --no-install-recommends ninja-build libssl-dev
+      - name: Build targeted integration test
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug '-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g0' \
+            -DENABLE_TESTS=ON -DENABLE_SERVICES=OFF -DENABLE_HTTP=OFF \
+            -DENABLE_TOOLS=OFF -DENABLE_DATA_TOOLS=ON -DENABLE_GEOTIFF=OFF \
+            -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_NODE_BINDINGS=OFF \
+            -DENABLE_SINGLE_FILES_WERROR=OFF
+          cmake --build build --target gurka_reproduce_tile_build --parallel 2
+      - name: Verify checksums on real generated tiles
+        working-directory: build
+        run: ./test/gurka/gurka_reproduce_tile_build --gtest_filter='TileChecksum.*'
