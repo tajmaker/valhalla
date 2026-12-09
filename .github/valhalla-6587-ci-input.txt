@@ -1,0 +1,4 @@
+Isolated checksum validation for Valhalla #6587.
+Candidate: aadff7926829a91cd5f84004d50a757b86a4e72f
+Source tree: 6cde3d3280d9d0e172d8adbe3e2d158cc35b3345
+Target: gurka_reproduce_tile_build (TileChecksum.* only).
