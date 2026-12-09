@@ -1,0 +1,62 @@
+name: Valhalla fractional endpoints
+on:
+  push:
+    branches:
+      - experiment/valhalla-6581-endpoints-ci
+permissions:
+  contents: read
+jobs:
+  gurka-indoor:
+    if: github.repository == 'tajmaker/valhalla'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      EXPECTED_SHA: b207187f6d9c963d2f2f6b83ed3603c5026913b6
+      EXPECTED_TREE: 9cbd7e0cc45b9dc999d1b4f539c3ef1c7979cb2f
+      PREVIOUS: e9f9c47f5237085b22b47156add885a8251b6fd6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: b207187f6d9c963d2f2f6b83ed3603c5026913b6
+          fetch-depth: 2
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify exact source and parent
+        run: |
+          git log -1 --format='%H %T %P'
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test "$(git rev-parse HEAD^)" = "$PREVIOUS"
+      - name: Install Valhalla build dependencies
+        run: |
+          ./scripts/install-linux-deps.sh --no-prime-server
+          sudo apt-get install -y --no-install-recommends ninja-build libssl-dev
+      - name: Build indoor tests
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug '-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g0' \
+            -DENABLE_TESTS=ON -DENABLE_SERVICES=OFF -DENABLE_HTTP=OFF \
+            -DENABLE_TOOLS=OFF -DENABLE_DATA_TOOLS=ON -DENABLE_GEOTIFF=OFF \
+            -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_NODE_BINDINGS=OFF \
+            -DENABLE_SINGLE_FILES_WERROR=OFF
+          cmake --build build --target gurka_indoor --parallel 2
+      - name: Run indoor tests including endpoint regression
+        working-directory: build
+        run: ./test/gurka/gurka_indoor --gtest_color=no
+      - name: Verify endpoint regression fails without the follow-up
+        env:
+          TEST: Standalone.FractionalRouteEndpointsOnLevelRange
+        run: |
+          git show "$PREVIOUS:src/thor/triplegbuilder.cc" > src/thor/triplegbuilder.cc
+          test "$(git diff --name-only)" = "src/thor/triplegbuilder.cc"
+          cmake --build build --target gurka_indoor --parallel 2
+          set +e
+          (cd build && ./test/gurka/gurka_indoor --gtest_filter="$TEST" --gtest_color=no) > "${RUNNER_TEMP}/expected-red.log" 2>&1
+          status=$?
+          set -e
+          cat "${RUNNER_TEMP}/expected-red.log"
+          test "$status" -eq 1
+          grep -F '[  FAILED  ] Standalone.FractionalRouteEndpointsOnLevelRange' "${RUNNER_TEMP}/expected-red.log"
+          grep -F 'change_entry[1].GetFloat()' "${RUNNER_TEMP}/expected-red.log"
+          grep -F 'Which is: 0.2' "${RUNNER_TEMP}/expected-red.log"
+          grep -F 'Which is: 0.8' "${RUNNER_TEMP}/expected-red.log"
