@@ -1,0 +1,150 @@
+name: Valhalla 6575 isolated Meili dead-end observation
+on:
+  push:
+    branches: [experiment/valhalla-6575-meili-observation]
+    paths: [.github/workflows/valhalla-6575-meili-observation.yml]
+permissions:
+  contents: read
+jobs:
+  meili:
+    if: github.repository == 'tajmaker/valhalla'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      EXPECTED_SHA: 85bb5a88cc3a45a44ab759c0f53753704a8e85ed
+      EXPECTED_TREE: 4b4f45f475218358906bb3595b09a3dd8292bca4
+      OVERLAY_TREE: da01aaff265e2f347221c915c0442dd11d2da218
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: valhalla/valhalla
+          ref: 85bb5a88cc3a45a44ab759c0f53753704a8e85ed
+          fetch-depth: 1
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify source and exact test-only overlay
+        shell: bash
+        run: |
+          git log -1 --format='%H %T %P'
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          patch="$RUNNER_TEMP/valhalla-6575.patch"
+          base64 --decode > "$patch" <<'PATCH'
+          ZGlmZiAtLWdpdCBhL3Rlc3QvZ3Vya2EvdGVzdF9tYXRjaC5jYyBiL3Rlc3QvZ3Vya2EvdGVzdF9t
+          YXRjaC5jYwppbmRleCBiNjRhMGIwLi5jOTA2ODcwIDEwMDY0NAotLS0gYS90ZXN0L2d1cmthL3Rl
+          c3RfbWF0Y2guY2MKKysrIGIvdGVzdC9ndXJrYS90ZXN0X21hdGNoLmNjCkBAIC0zNDQsMyArMzQ0
+          LDk1IEBAIFRFU1QoTWFwTWF0Y2hSb3V0ZSwgSWdub3JlUmVzdHJpY3Rpb25zKSB7CiAgICAgICAg
+          ICAgICAgICAgICAgICAgICAgICAgICAgICB7eyIvY29zdGluZ19vcHRpb25zL2F1dG8vaWdub3Jl
+          X3Jlc3RyaWN0aW9ucyIsICIxIn19KTsKICAgZ3Vya2E6OmFzc2VydDo6cmF3OjpleHBlY3RfcGF0
+          aChyZXN1bHQsIHsiQUIiLCAiQkMifSk7CiB9CisKK25hbWVzcGFjZSB7CitndXJrYTo6bWFwIGRl
+          YWRlbmRfbWF0Y2hfbWFwKGNvbnN0IHN0ZDo6c3RyaW5nJiBuYW1lLCBib29sIGVzY2FwZSA9IGZh
+          bHNlKSB7CisgIGNvbnN0IGF1dG8gbGF5b3V0ID0gZ3Vya2E6OmRldGFpbDo6bWFwX3RvX2Nvb3Jk
+          aW5hdGVzKFIiKAorQS0tLTEtLS1CLS0tMy0tLUMKKyAgICAgICAgfAorICAgICAgICB8CisgICAg
+          ICAgIHwKKyAgICAgICAgRC0tLTQtLS1FCispIiwgMjApOworICBndXJrYTo6d2F5cyB3YXlzID0g
+          e3siQUIiLCB7eyJoaWdod2F5IiwgInJlc2lkZW50aWFsIn19fSwKKyAgICAgICAgICAgICAgICAg
+          ICAgICB7IkJDIiwge3siaGlnaHdheSIsICJyZXNpZGVudGlhbCJ9fX0sCisgICAgICAgICAgICAg
+          ICAgICAgICAgeyJCRCIsIHt7ImhpZ2h3YXkiLCAicmVzaWRlbnRpYWwifX19fTsKKyAgaWYgKGVz
+          Y2FwZSkgeworICAgIHdheXMuZW1wbGFjZSgiREUiLCBzdGQ6Om1hcDxzdGQ6OnN0cmluZywgc3Rk
+          OjpzdHJpbmc+e3siaGlnaHdheSIsICJyZXNpZGVudGlhbCJ9fSk7CisgIH0KKyAgcmV0dXJuIGd1
+          cmthOjpidWlsZHRpbGVzKGxheW91dCwgd2F5cywge30sIHt9LCAidGVzdC9kYXRhLyIgKyBuYW1l
+          KTsKK30KKworY29uc3Qgc3RkOjp1bm9yZGVyZWRfbWFwPHN0ZDo6c3RyaW5nLCBzdGQ6OnN0cmlu
+          Zz4gdHJhY2Vfb3B0aW9ucyA9IHsKKyAgICB7Ii90cmFjZV9vcHRpb25zL3NlYXJjaF9yYWRpdXMi
+          LCAiNSJ9LAorICAgIHsiL3RyYWNlX29wdGlvbnMvZ3BzX2FjY3VyYWN5IiwgIjUifSwKKyAgICB7
+          Ii9zaGFwZS8xL3R5cGUiLCAidmlhIn0sCit9OworCit2b2lkIGV4cGVjdF9kZWFkZW5kX3BhdGgo
+          Y29uc3QgQXBpJiByZXN1bHQsIGNvbnN0IGd1cmthOjptYXAmIG1hcCkgeworICBBU1NFUlRfRVEo
+          cmVzdWx0LnRyaXAoKS5yb3V0ZXNfc2l6ZSgpLCAxKTsKKyAgQVNTRVJUX0VRKHJlc3VsdC50cmlw
+          KCkucm91dGVzKDApLmxlZ3Nfc2l6ZSgpLCAxKTsKKyAgZ3Vya2E6OmFzc2VydDo6cmF3OjpleHBl
+          Y3RfcGF0aChyZXN1bHQsIHsiQUIiLCAiQkQiLCAiQkQiLCAiQkMifSk7CisgIGNvbnN0IGF1dG8g
+          c2hhcGUgPQorICAgICAgbWlkZ2FyZDo6ZGVjb2RlPHN0ZDo6dmVjdG9yPG1pZGdhcmQ6OlBvaW50
+          TEw+PihyZXN1bHQudHJpcCgpLnJvdXRlcygwKS5sZWdzKDApLnNoYXBlKCkpOworICBBU1NFUlRf
+          RkFMU0Uoc2hhcGUuZW1wdHkoKSk7CisgIEVYUEVDVF9MVChzaGFwZS5iYWNrKCkuRGlzdGFuY2Uo
+          bWFwLm5vZGVzLmF0KCIzIikpLCAxKTsKK30KK30gLy8gbmFtZXNwYWNlCisKK1RFU1QoRGVhZGVu
+          ZE1hdGNoLCBSb3V0ZVZpYUNvbnRyb2wpIHsKKyAgY29uc3QgYXV0byBtYXAgPSBkZWFkZW5kX21h
+          dGNoX21hcCgiZGVhZGVuZF9tYXRjaF9yb3V0ZSIpOworICBjb25zdCBhdXRvIHJlc3VsdCA9IGd1
+          cmthOjpkb19hY3Rpb24oT3B0aW9uczo6cm91dGUsIG1hcCwgeyIxIiwgIkQiLCAiMyJ9LCAiYXV0
+          byIsCisgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICB7eyIvbG9jYXRpb25z
+          LzEvdHlwZSIsICJ2aWEifX0pOworICBleHBlY3RfZGVhZGVuZF9wYXRoKHJlc3VsdCwgbWFwKTsK
+          K30KKworVEVTVChEZWFkZW5kTWF0Y2gsIFRyYWNlUm91dGVWaWEpIHsKKyAgY29uc3QgYXV0byBt
+          YXAgPSBkZWFkZW5kX21hdGNoX21hcCgiZGVhZGVuZF9tYXRjaF90cmFjZV9yb3V0ZSIpOworICBj
+          b25zdCBhdXRvIHJlc3VsdCA9CisgICAgICBndXJrYTo6ZG9fYWN0aW9uKE9wdGlvbnM6OnRyYWNl
+          X3JvdXRlLCBtYXAsIHsiMSIsICJEIiwgIjMifSwgImF1dG8iLCB0cmFjZV9vcHRpb25zKTsKKyAg
+          ZXhwZWN0X2RlYWRlbmRfcGF0aChyZXN1bHQsIG1hcCk7Cit9CisKK1RFU1QoRGVhZGVuZE1hdGNo
+          LCBUcmFjZUF0dHJpYnV0ZXNWaWEpIHsKKyAgY29uc3QgYXV0byBtYXAgPSBkZWFkZW5kX21hdGNo
+          X21hcCgiZGVhZGVuZF9tYXRjaF90cmFjZV9hdHRyaWJ1dGVzIik7CisgIHN0ZDo6c3RyaW5nIGpz
+          b247CisgIGd1cmthOjpkb19hY3Rpb24oT3B0aW9uczo6dHJhY2VfYXR0cmlidXRlcywgbWFwLCB7
+          IjEiLCAiRCIsICIzIn0sICJhdXRvIiwgdHJhY2Vfb3B0aW9ucywge30sCisgICAgICAgICAgICAg
+          ICAgICAgJmpzb24pOworICByYXBpZGpzb246OkRvY3VtZW50IHJlc3VsdDsKKyAgcmVzdWx0LlBh
+          cnNlKGpzb24uY19zdHIoKSk7CisgIEFTU0VSVF9GQUxTRShyZXN1bHQuSGFzUGFyc2VFcnJvcigp
+          KTsKKyAgQVNTRVJUX1RSVUUocmVzdWx0Lkhhc01lbWJlcigibWF0Y2hlZF9wb2ludHMiKSk7Cisg
+          IGNvbnN0IGF1dG8gcG9pbnRzID0gcmVzdWx0WyJtYXRjaGVkX3BvaW50cyJdLkdldEFycmF5KCk7
+          CisgIEFTU0VSVF9FUShwb2ludHMuU2l6ZSgpLCAzKTsKKyAgZm9yIChjb25zdCBhdXRvJiBwb2lu
+          dCA6IHBvaW50cykgeworICAgIEVYUEVDVF9TVFJFUShwb2ludFsidHlwZSJdLkdldFN0cmluZygp
+          LCAibWF0Y2hlZCIpOworICB9CisgIEFTU0VSVF9UUlVFKHJlc3VsdC5IYXNNZW1iZXIoImVkZ2Vz
+          IikpOworICBjb25zdCBhdXRvIGVkZ2VzID0gcmVzdWx0WyJlZGdlcyJdLkdldEFycmF5KCk7Cisg
+          IEFTU0VSVF9FUShlZGdlcy5TaXplKCksIDQpOworICBFWFBFQ1RfU1RSRVEoZWRnZXNbMF1bIm5h
+          bWVzIl1bMF0uR2V0U3RyaW5nKCksICJBQiIpOworICBFWFBFQ1RfU1RSRVEoZWRnZXNbMV1bIm5h
+          bWVzIl1bMF0uR2V0U3RyaW5nKCksICJCRCIpOworICBFWFBFQ1RfU1RSRVEoZWRnZXNbMl1bIm5h
+          bWVzIl1bMF0uR2V0U3RyaW5nKCksICJCRCIpOworICBFWFBFQ1RfU1RSRVEoZWRnZXNbM11bIm5h
+          bWVzIl1bMF0uR2V0U3RyaW5nKCksICJCQyIpOworfQorCitURVNUKERlYWRlbmRNYXRjaCwgVHJh
+          Y2VTdGFydHNBdERlYWRlbmRDb250cm9sKSB7CisgIGNvbnN0IGF1dG8gbWFwID0gZGVhZGVuZF9t
+          YXRjaF9tYXAoImRlYWRlbmRfbWF0Y2hfc3RhcnQiKTsKKyAgY29uc3QgYXV0byByZXN1bHQgPSBn
+          dXJrYTo6ZG9fYWN0aW9uKE9wdGlvbnM6OnRyYWNlX3JvdXRlLCBtYXAsIHsiRCIsICIzIn0sICJh
+          dXRvIiwKKyAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIHt7Ii90cmFjZV9v
+          cHRpb25zL3NlYXJjaF9yYWRpdXMiLCAiNSJ9LAorICAgICAgICAgICAgICAgICAgICAgICAgICAg
+          ICAgICAgICAgICAgIHsiL3RyYWNlX29wdGlvbnMvZ3BzX2FjY3VyYWN5IiwgIjUifX0pOworICBB
+          U1NFUlRfRVEocmVzdWx0LnRyaXAoKS5yb3V0ZXNfc2l6ZSgpLCAxKTsKKyAgZ3Vya2E6OmFzc2Vy
+          dDo6cmF3OjpleHBlY3RfcGF0aChyZXN1bHQsIHsiQkQiLCAiQkMifSk7Cit9CisKK1RFU1QoRGVh
+          ZGVuZE1hdGNoLCBUcmFjZVRocm91Z2hFc2NhcGVDb250cm9sKSB7CisgIGNvbnN0IGF1dG8gbWFw
+          ID0gZGVhZGVuZF9tYXRjaF9tYXAoImRlYWRlbmRfbWF0Y2hfZXNjYXBlIiwgdHJ1ZSk7CisgIGNv
+          bnN0IGF1dG8gcmVzdWx0ID0KKyAgICAgIGd1cmthOjpkb19hY3Rpb24oT3B0aW9uczo6dHJhY2Vf
+          cm91dGUsIG1hcCwgeyIxIiwgIkQiLCAiNCJ9LCAiYXV0byIsCisgICAgICAgICAgICAgICAgICAg
+          ICAgIHt7Ii90cmFjZV9vcHRpb25zL3NlYXJjaF9yYWRpdXMiLCAiNSJ9LAorICAgICAgICAgICAg
+          ICAgICAgICAgICAgeyIvdHJhY2Vfb3B0aW9ucy9ncHNfYWNjdXJhY3kiLCAiNSJ9LAorICAgICAg
+          ICAgICAgICAgICAgICAgICAgeyIvc2hhcGUvMS90eXBlIiwgInRocm91Z2gifX0pOworICBBU1NF
+          UlRfRVEocmVzdWx0LnRyaXAoKS5yb3V0ZXNfc2l6ZSgpLCAxKTsKKyAgZ3Vya2E6OmFzc2VydDo6
+          cmF3OjpleHBlY3RfcGF0aChyZXN1bHQsIHsiQUIiLCAiQkQiLCAiREUifSk7Cit9Cg==
+          PATCH
+          echo "436a8a253448caab984285095725baa5567095b3e0809acefa0b74579ac39b97  $patch" | sha256sum -c -
+          git apply --index --check "$patch"
+          git apply --index "$patch"
+          git diff --cached --check
+          test "$(git diff --cached --name-only)" = test/gurka/test_match.cc
+          tree="$(git write-tree)"
+          test "$tree" = "$OVERLAY_TREE"
+          echo "Exact test-only overlay tree $tree"
+      - name: Configure and build only Gurka map matching
+        shell: bash
+        run: |
+          ./scripts/install-linux-deps.sh --no-prime-server
+          sudo apt-get install -y --no-install-recommends ninja-build libssl-dev
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug '-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g0' \
+            -DENABLE_TESTS=ON -DENABLE_SERVICES=OFF -DENABLE_HTTP=OFF \
+            -DENABLE_TOOLS=OFF -DENABLE_DATA_TOOLS=ON -DENABLE_GEOTIFF=OFF \
+            -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_NODE_BINDINGS=OFF \
+            -DENABLE_SINGLE_FILES_WERROR=OFF
+          cmake --build build --target gurka_match --parallel 2
+      - name: Run route and trace controls
+        shell: bash
+        working-directory: build
+        run: |
+          ./test/gurka/gurka_match --gtest_filter='DeadendMatch.RouteViaControl:DeadendMatch.TraceStartsAtDeadendControl:DeadendMatch.TraceThroughEscapeControl' --gtest_color=no --gtest_output="xml:$RUNNER_TEMP/controls.xml" 2>&1 | tee "$RUNNER_TEMP/controls.log"
+      - name: Observe trace route and attributes at the dead end
+        if: always() && hashFiles('build/test/gurka/gurka_match') != ''
+        shell: bash
+        working-directory: build
+        run: |
+          ./test/gurka/gurka_match --gtest_filter='DeadendMatch.TraceRouteVia:DeadendMatch.TraceAttributesVia' --gtest_color=no --gtest_output="xml:$RUNNER_TEMP/trace.xml" 2>&1 | tee "$RUNNER_TEMP/trace.log"
+      - name: Preserve exact probe and gtest diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: valhalla-6575-meili-observation
+          retention-days: 5
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/valhalla-6575.patch
+            ${{ runner.temp }}/controls.xml
+            ${{ runner.temp }}/controls.log
+            ${{ runner.temp }}/trace.xml
+            ${{ runner.temp }}/trace.log
