@@ -1,0 +1,123 @@
+name: Valhalla fractional levels trace attributes
+on:
+  push:
+    branches:
+      - experiment/valhalla-6581-trace-attributes-ci
+permissions:
+  contents: read
+jobs:
+  trace:
+    if: github.repository == 'tajmaker/valhalla'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      EXPECTED_SHA: b207187f6d9c963d2f2f6b83ed3603c5026913b6
+      EXPECTED_TREE: 9cbd7e0cc45b9dc999d1b4f539c3ef1c7979cb2f
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: b207187f6d9c963d2f2f6b83ed3603c5026913b6
+          fetch-depth: 1
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify exact SHA/tree and install dependencies
+        run: |
+          git log -1 --format='%H %T %P'
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          git diff --exit-code
+          ./scripts/install-linux-deps.sh --no-prime-server
+          sudo apt-get install -y --no-install-recommends ninja-build libssl-dev
+      - name: Add isolated trace-only Gurka probe
+        run: |
+          cat >> test/gurka/test_indoor.cc <<'PROBE'
+          
+          // CI-only end-to-end probe, not part of the candidate.
+          #include <iostream>
+          TEST(TraceAttributesFractionalLevels, JSONRoundTripsLevelsAndHonorsFilters) {
+            const auto layout = gurka::detail::map_to_coordinates("A--S--B--U--C--V--D--T--E", 12);
+            const gurka::ways ways = {
+                {"AB", {{"highway", "footway"}, {"level", "-0.53"}}},
+                {"BC", {{"highway", "footway"}, {"level", "0.53;1.2-1.75"}}},
+                {"CD", {{"highway", "footway"}, {"level", "2"}}},
+                {"DE", {{"highway", "footway"}}}};
+            const auto map = gurka::buildtiles(layout, ways, {}, {}, "test/data/gurka_trace_fractional_levels",
+                                              build_config);
+            std::string trace_json;
+            gurka::do_action(Options::trace_attributes, map, {"S", "U", "V", "T"}, "pedestrian",
+                             {{"/filters/action", "include"},
+                              {"/filters/attributes/0", "edge.id"},
+                              {"/filters/attributes/1", "edge.levels"}},
+                             {}, &trace_json);
+          
+            std::cout << "trace_levels_json=" << trace_json << '\n';
+            rapidjson::Document trace;
+            trace.Parse(trace_json.c_str());
+            ASSERT_FALSE(trace.HasParseError());
+            ASSERT_TRUE(trace.IsObject());
+            ASSERT_TRUE(trace.HasMember("edges"));
+            ASSERT_TRUE(trace["edges"].IsArray());
+            auto edges = trace["edges"].GetArray();
+            ASSERT_EQ(edges.Size(), 4);
+          
+            const std::vector<std::vector<std::pair<double, double>>> expected = {
+                {{-0.53, -0.53}}, {{0.53, 0.53}, {1.2, 1.75}}, {{2.0, 2.0}}, {}};
+            for (rapidjson::SizeType i = 0; i < edges.Size(); ++i) {
+              SCOPED_TRACE(i);
+              ASSERT_TRUE(edges[i].HasMember("id"));
+              if (expected[i].empty()) {
+                EXPECT_FALSE(edges[i].HasMember("levels"));
+                continue;
+              }
+              ASSERT_TRUE(edges[i].HasMember("levels"));
+              ASSERT_TRUE(edges[i]["levels"].IsArray());
+              auto levels = edges[i]["levels"].GetArray();
+              ASSERT_EQ(levels.Size(), expected[i].size());
+              for (rapidjson::SizeType j = 0; j < levels.Size(); ++j) {
+                ASSERT_TRUE(levels[j].IsArray());
+                ASSERT_EQ(levels[j].Size(), 2);
+                ASSERT_TRUE(levels[j][0].IsNumber());
+                ASSERT_TRUE(levels[j][1].IsNumber());
+                EXPECT_NEAR(levels[j][0].GetDouble(), expected[i][j].first, 1e-8);
+                EXPECT_NEAR(levels[j][1].GetDouble(), expected[i][j].second, 1e-8);
+              }
+            }
+          
+            std::string filtered_json;
+            gurka::do_action(Options::trace_attributes, map, {"S", "U", "V", "T"}, "pedestrian",
+                             {{"/filters/action", "exclude"}, {"/filters/attributes/0", "edge.levels"}},
+                             {}, &filtered_json);
+            std::cout << "trace_levels_excluded_json=" << filtered_json << '\n';
+            rapidjson::Document filtered;
+            filtered.Parse(filtered_json.c_str());
+            ASSERT_FALSE(filtered.HasParseError());
+            ASSERT_TRUE(filtered.IsObject());
+            ASSERT_TRUE(filtered.HasMember("edges"));
+            ASSERT_TRUE(filtered["edges"].IsArray());
+            ASSERT_EQ(filtered["edges"].Size(), 4);
+            for (const auto& edge : filtered["edges"].GetArray()) {
+              EXPECT_FALSE(edge.HasMember("levels"));
+            }
+          }
+          PROBE
+          test "$(git diff --name-only)" = test/gurka/test_indoor.cc
+          git diff --check
+          git diff -- test/gurka/test_indoor.cc
+      - name: Build Gurka target on exact source
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug '-DCMAKE_CXX_FLAGS_DEBUG=-O0 -g0' \
+            -DENABLE_TESTS=ON -DENABLE_SERVICES=OFF -DENABLE_HTTP=OFF \
+            -DENABLE_TOOLS=OFF -DENABLE_DATA_TOOLS=ON -DENABLE_GEOTIFF=OFF \
+            -DENABLE_PYTHON_BINDINGS=OFF -DENABLE_NODE_BINDINGS=OFF \
+            -DENABLE_SINGLE_FILES_WERROR=OFF
+          cmake --build build --target gurka_indoor --parallel 2
+      - name: Verify trace_attributes fractional JSON and filtering
+        working-directory: build
+        run: |
+          ./test/gurka/gurka_indoor --gtest_filter='TraceAttributesFractionalLevels.*' --gtest_color=no
+      - name: Prove no Valhalla production sources changed
+        if: always()
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git diff --exit-code -- . ':(exclude)test/gurka/test_indoor.cc'
