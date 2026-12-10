@@ -1,0 +1,98 @@
+name: Isolated MSVC fold_md5 probe
+on:
+  push:
+    branches: [experiment/valhalla-6587-msvc-fold]
+    paths: [.github/workflows/valhalla-6587-msvc-fold.yml]
+permissions:
+  contents: read
+jobs:
+  fold:
+    if: github.repository == 'tajmaker/valhalla' && github.ref == 'refs/heads/experiment/valhalla-6587-msvc-fold'
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Fetch and verify public Git objects
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GIT_TERMINAL_PROMPT = '0'
+          function Git-Checked {
+            $result = & git @args
+            if ($LASTEXITCODE -ne 0) { throw "git failed: $args" }
+            return $result
+          }
+          $candidate = 'aadff7926829a91cd5f84004d50a757b86a4e72f'
+          $parent = 'a9ace160f4f9dc82910068508168d1687a6ad44b'
+          $path = 'src/mjolnir/graphtilebuilder.cc'
+          Git-Checked init
+          Git-Checked -c credential.helper= fetch --no-tags --depth=2 https://github.com/tajmaker/valhalla.git $candidate
+          if ((Git-Checked rev-parse "$candidate^{commit}") -ne $candidate) { throw 'candidate mismatch' }
+          if ((Git-Checked rev-parse "$candidate^{tree}") -ne '6cde3d3280d9d0e172d8adbe3e2d158cc35b3345') { throw 'tree mismatch' }
+          if ((Git-Checked rev-parse "$candidate^") -ne $parent) { throw 'parent mismatch' }
+          if ((Git-Checked rev-parse "${candidate}:$path") -ne '1a0132925e1284cb1c6eeace36155fae6021f567') { throw 'candidate blob mismatch' }
+          if ((Git-Checked rev-parse "${parent}:$path") -ne 'b2bb372934bf29daec74c94089b74397a6e39341') { throw 'parent blob mismatch' }
+          Write-Host "verified candidate=$candidate parent=$parent and tree/blobs"
+      - name: Generate isolated exact-body harness
+        shell: python
+        run: |
+          import subprocess, pathlib, re, hashlib
+          path = 'src/mjolnir/graphtilebuilder.cc'
+          def extract(commit, blob):
+              raw = subprocess.check_output(['git', 'show', commit + ':' + path])
+              assert hashlib.sha1(b'blob ' + str(len(raw)).encode() + b'\0' + raw).hexdigest() == blob
+              matches = re.findall(rb'^uint64_t fold_md5\([^\n]*\) \{\r?\n.*?^\}', raw, re.M | re.S)
+              assert len(matches) == 1
+              return matches[0]
+          parent = extract('a9ace160f4f9dc82910068508168d1687a6ad44b', 'b2bb372934bf29daec74c94089b74397a6e39341')
+          candidate = extract('aadff7926829a91cd5f84004d50a757b86a4e72f', '1a0132925e1284cb1c6eeace36155fae6021f567')
+          harness = b'''#include <array>
+          #include <cstdint>
+          #include <functional>
+          #include <cstdio>
+          #include <cassert>
+          '''
+          harness += b'namespace baseline {\n' + parent + b'\n}\nnamespace fixed {\n' + candidate + b'\n}\n'
+          harness += b'''
+          #if !defined(_MSC_VER) || !defined(_M_X64)
+          #error Expected native MSVC x64
+          #endif
+          int main() {
+            static_assert(sizeof(size_t) == 8);
+            constexpr uint64_t mask = 0xFFFFFFFFFFFFull;
+            struct Vector { const char* label; std::array<unsigned char, 16> digest; uint64_t full; uint64_t low; };
+            const Vector vectors[] = {
+          '''
+          for label, digest, full, low in [
+              ('empty', 'd41d8cd98f00b204e9800998ecf8427e', 'b9db79c99f53bbb7', '79c99f53bbb7'),
+              ('abc', '900150983cd24fb0d6963f7d28e17f72', '02d602956c266f32', '02956c266f32'),
+              ('valhalla tile body', 'b46110fa197f6c47749540a959642866', '9b437df068746778', '7df068746778'),
+          ]:
+              assert hashlib.md5(('' if label == 'empty' else label).encode()).hexdigest() == digest
+              bytes_ = ', '.join('0x' + digest[i:i+2] for i in range(0,32,2))
+              harness += ('  {"%s", {%s}, 0x%sull, 0x%sull},\n' % (label, bytes_, full, low)).encode()
+          harness += b'''
+            };
+            bool differs = false;
+            for (const auto& v : vectors) {
+              const auto old = baseline::fold_md5(v.digest);
+              const auto now = fixed::fold_md5(v.digest);
+              std::printf("%s baseline=%016llx candidate=%016llx expected=%016llx baseline48=%012llx candidate48=%012llx expected48=%012llx\\n",
+                          v.label, old, now, v.full, old & mask, now & mask, v.low);
+              assert(now == v.full);
+              assert((now & mask) == v.low);
+              differs |= ((old & mask) != v.low);
+            }
+            assert(differs);
+            return 0;
+          }
+          '''
+          pathlib.Path('fold_probe.cpp').write_bytes(harness)
+      - name: Build and execute MSVC x64
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+          if errorlevel 1 exit /b 1
+          cl /Bv /std:c++17 /EHsc /W4 fold_probe.cpp /Fe:fold_probe.exe
+          if errorlevel 1 exit /b 1
+          fold_probe.exe
+          if errorlevel 1 exit /b 1
